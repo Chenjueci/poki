@@ -1688,7 +1688,12 @@ struct ComposerInputView: View {
                 // connection) is said in the notice slot above, never in this pill.
                 if !isSettingsPreview, talking, let talk = voice.talkState {
                     ScrollView {
-                        Group {
+                        VStack(spacing: 8) {
+                            #if os(iOS) && canImport(ScreenCaptureKit)
+                            if #available(iOS 27, *), let call = voice.chatGPTScreenSession {
+                                VoiceLiveControls(voice: voice, call: call).id(call)
+                            }
+                            #endif
                             TalkBar(state: talk, since: talkStarted, muted: voice.muted, toggleMute: { voice.muted.toggle() },
                                     interrupt: voice.stopTalking, end: voice.stop,
                                     retry: {

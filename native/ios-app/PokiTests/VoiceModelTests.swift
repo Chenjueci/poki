@@ -1138,6 +1138,32 @@ final class VoiceModelTests: XCTestCase {
         }
     }
 
+    func testLiveControlsPauseAndResumeChatGPTWithoutEndingTheCall() async throws {
+        var count = 0
+        try await withMigratedLegacyCodexBridge(tag: 7, phoneTool: { _, _ in
+            count += 1
+            return ("Current view", false, Data([1]))
+        }) { _, mock, h, _ in
+            let id = try XCTUnwrap(h.voice.chatGPTScreenSession)
+            h.voice.togglePhoneActions()
+            XCTAssertTrue(h.voice.phoneActionsPaused)
+            mock.pushEvent("item/tool/call", ["tool": "look", "arguments": [:]], id: 810)
+            await h.time.settle()
+            XCTAssertEqual(try XCTUnwrap(mock.replyResult(forID: 810))["success"] as? Bool, false)
+            XCTAssertEqual(count, 0)
+            h.voice.togglePhoneActions()
+            XCTAssertEqual(h.voice.chatGPTScreenSession, id)
+            mock.pushEvent("item/tool/call", ["tool": "look", "arguments": ["recent_seconds": 2]], id: 811)
+            await h.time.settle()
+            let response = try XCTUnwrap(mock.replyResult(forID: 811))
+            let items = try XCTUnwrap(response["contentItems"] as? [[String: Any]])
+            XCTAssertEqual(items.filter { $0["type"] as? String == "inputImage" }.count, 1, "No prior image without consent")
+            XCTAssertEqual(count, 1)
+            h.voice.stop()
+            XCTAssertNil(h.voice.chatGPTScreenSession)
+        }
+    }
+
     func testSubscriptionVoiceStartupIncludesRealtimeInstructionsAndPhoneTools() async throws {
         var called: [(name: String, arguments: String)] = []
         try await withMigratedLegacyCodexBridge(tag: 1, phoneTool: { name, arguments in
@@ -1154,8 +1180,17 @@ final class VoiceModelTests: XCTestCase {
             for (actual, expected) in zip(dynamicTools, expectedTools) {
                 XCTAssertEqual(actual["name"] as? String, expected["name"] as? String)
                 XCTAssertEqual(actual["description"] as? String, expected["description"] as? String)
-                XCTAssertEqual(try XCTUnwrap(actual["inputSchema"] as? NSDictionary),
-                               try XCTUnwrap(expected["parameters"] as? NSDictionary),
+                var schema = try XCTUnwrap(actual["inputSchema"] as? [String: Any])
+                #if os(iOS) && canImport(ScreenCaptureKit)
+                if #available(iOS 27, *), actual["name"] as? String == "look" {
+                    var props = try XCTUnwrap(schema["properties"] as? [String: Any])
+                    let history = try XCTUnwrap(props.removeValue(forKey: "recent_seconds") as? [String: Any])
+                    XCTAssertEqual(history["maximum"] as? Int, 5)
+                    XCTAssertEqual((props["follow_ms"] as? [String: Any])?["maximum"] as? Int, 4000)
+                    schema["properties"] = props
+                }
+                #endif
+                XCTAssertEqual(schema as NSDictionary, try XCTUnwrap(expected["parameters"] as? NSDictionary),
                                "schema mismatch for \(expected["name"] ?? "")")
             }
 

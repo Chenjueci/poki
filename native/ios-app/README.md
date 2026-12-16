@@ -165,6 +165,8 @@ Poki ships English, Simplified Chinese and Traditional Chinese. Settings › Lan
 
 ## Voice
 
+See [iPhone Live preview](LIVE.md) for the ChatGPT screen-sharing controls, the read-only MCP follow option and the on-device test checklist.
+
 Voice (the waveform button beside the gear on Home) uses OpenAI's Live API (`gpt-live-1.1`) over WebRTC.
 The microphone and speaker use audio tracks. The `oai-events` data channel carries captions and delegated tool calls.
 Poki can connect with the OpenAI key in its Accounts settings. The Mac voice bridge

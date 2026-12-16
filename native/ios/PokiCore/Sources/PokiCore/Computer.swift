@@ -761,16 +761,26 @@ final class Computer: @unchecked Sendable {
 
     private var authorizationRead: (revision: UInt64, task: String?, evidence: ScreenEvidence)?
 
-    func look(full: Bool, pane: String? = nil, session: String? = nil, local: Bool = false, expectedApps: Set<String>? = nil, localTask: String? = nil, wantPicture: Bool = true, fullPicture: Bool = false) async -> ToolResult {
+    func look(followMS: Int = 0, full: Bool, pane: String? = nil, session: String? = nil, local: Bool = false, expectedApps: Set<String>? = nil, localTask: String? = nil, wantPicture: Bool = true, fullPicture: Bool = false) async -> ToolResult {
         let started = now()
         defer { lastCallTook = now() - started }
-        resetScreenForNewTask(session: session, localTask: localTask)
-        return await lookNow(full: full, pane: pane, session: session, local: local, expectedApps: expectedApps, localTask: localTask, wantPicture: wantPicture, fullPicture: fullPicture)
+        if followMS == 0 { resetScreenForNewTask(session: session, localTask: localTask) }
+        return await lookNow(followMS: followMS, full: full, pane: pane, session: session, local: local, expectedApps: expectedApps, localTask: localTask, wantPicture: wantPicture, fullPicture: fullPicture)
     }
 
-    func lookNow(full: Bool, pane: String? = nil, session: String? = nil, local: Bool = false, expectedApps: Set<String>? = nil, localTask: String? = nil, wantPicture: Bool = true, fullPicture: Bool = false) async -> ToolResult {
+    func lookNow(followMS: Int = 0, full: Bool, pane: String? = nil, session: String? = nil, local: Bool = false, expectedApps: Set<String>? = nil, localTask: String? = nil, wantPicture: Bool = true, fullPicture: Bool = false) async -> ToolResult {
         if local { authorizationRead = nil }
-        let earlyUnlock = await unlockBeforeSession(forLocalTask: local && localTask != nil, session: session)
+        let following = followMS > 0
+        let blocked = ToolResult(text: "follow: stopped. Check the app, permissions and lock state, then ask for a fresh look.", jpeg: nil, isError: true)
+        if following {
+            guard origin != nil, origin?.session == session, recordingTask == localTask,
+                  !beginsTask(), selectedPane == nil, !handoffWaiting, approvals.pending == nil,
+                  host.currentRunner.isRunning, !config.isPoki(lastForeground),
+                  !config.sensitive.isGuardedApp(lastForeground?.bundleID),
+                  let bundle = lastForeground?.bundleID, !bundle.isEmpty, bundle != "com.apple.springboard",
+                  await followUnlocked() else { return blocked }
+        }
+        let earlyUnlock = await unlockBeforeSession(forLocalTask: !following && local && localTask != nil, session: session)
         if earlyUnlock == .failed { return Self.unlockFailed }
         let until: Double
         let revision: UInt64?
@@ -781,7 +791,7 @@ final class Computer: @unchecked Sendable {
         if let selectedPane, selectedPane.session != session, (hasLocalWorkspace || !beginsTask() || pane == nil) { return workspaceInUse() }
         async let locked = isLocked()
         var unlocked = false
-        if localTask != nil, await locked, approvals.pending == nil, !handoffWaiting {
+        if !following, localTask != nil, await locked, approvals.pending == nil, !handoffWaiting {
             if earlyUnlock == .unlocked { return Self.unlockFailed }
             switch await unlockForLocalTask(until: until) {
             case .unlocked: unlocked = true
@@ -798,9 +808,32 @@ final class Computer: @unchecked Sendable {
             return ToolResult(text: "not_sent: the two visible apps do not match the planned Split View pair.",
                               jpeg: nil, isError: true, splitViewNeedsRead: true)
         }
+        var follow: FollowResult?
+        let originalApp = lastForeground?.bundleID
+        let originalTree = lastTree
+        if following {
+            guard !(await locked) else { return blocked }
+            follow = await followLayout(milliseconds: followMS, until: until)
+            guard follow != .stop, !PhoneOperationCancellation.stopped, !handoffWaiting,
+                  approvals.pending == nil, await followUnlocked() else { return blocked }
+        }
         let begins = beginsTask() || recordingTask != localTask || (pane != nil && origin?.session != session)
         if begins { beginRecording(task: localTask); typedText = nil }
         var result = restartNote(await readAndReply(until: until, full: full, wantPicture: wantPicture, fullPicture: fullPicture))
+        if let follow {
+            guard !PhoneOperationCancellation.stopped, !handoffWaiting, approvals.pending == nil,
+                  let originalApp, result.readApp == originalApp, await followUnlocked() else {
+                clearPaneRead()
+                return blocked
+            }
+            switch follow {
+            case .changed where lastTree == originalTree: result.text += "\nfollow: the layout changed briefly and returned to its original state."
+            case .changed: result.text += "\nfollow: consecutive probes detected a changed layout. Verify the current result above."
+            case .elapsed: result.text += "\nfollow: no stable layout change detected during the wait."
+            case .unavailable: result.text += "\nfollow: monitoring unavailable. Only the current read is shown."
+            case .stop: return blocked
+            }
+        }
         if let selectedPane {
             if !result.isError, let size, let paneOffset {
                 result.splitView = .init(side: selectedPane.side, app: selectedPane.app, otherApp: selectedPane.other,

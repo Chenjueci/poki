@@ -42,7 +42,7 @@ final class AppAudioCapture: NSObject, SCContentSharingPickerObserver, SCStreamD
     }
 
     func choose() {
-        guard !isTransitioning, buffer == nil else { return }
+        guard !isTransitioning, buffer == nil, VoiceScreenShare.shared.owner == nil else { return }
         let picker = SCContentSharingPicker.shared
         guard picker.isAvailable else { state = .failed; return }
         var configuration = SCContentSharingPickerConfiguration()

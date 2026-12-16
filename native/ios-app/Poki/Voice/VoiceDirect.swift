@@ -209,7 +209,11 @@ enum VoiceDirect {
         let lookMedia = live ? "screenshot description" : "screenshot image"
         return [
             ["type": "function", "name": "get_ios_version", "description": "Read the iPhone model and its iOS version. Changes nothing on the phone.", "parameters": empty],
-            ["type": "function", "name": "look", "description": "Read the current iPhone screen (app, numbered elements, and \(lookMedia)). Call first for screen questions or current-screen actions; report failures." + phoneToolGuidance, "parameters": empty],
+            ["type": "function", "name": "look", "description": "Read the current iPhone screen (app, numbered elements, and \(lookMedia)). Call first for screen questions or current-screen actions; report failures." + phoneToolGuidance,
+             "parameters": ["type": "object", "additionalProperties": false, "properties": [
+                "follow_ms": ["type": "integer", "minimum": 0, "maximum": 4000,
+                              "description": "Only when asked to watch or wait, after a normal look. Wait locally for a stable layout change in this app, then read once. Omit for immediate results."]
+             ]]],
             ["type": "function", "name": "open_app", "description": "Open an app on this iPhone by its name, as the user says it in any language (微信, WeChat, 设置, Settings), then read the screen. With page, Settings opens straight on that page." + phoneToolGuidance,
              "parameters": ["type": "object", "properties": ["app": ["type": "string"], "page": ["type": "string", "enum": VoiceApps.settingsPages.map(\.key).sorted()]],
                             "required": ["app"], "additionalProperties": false]],
@@ -222,7 +226,19 @@ enum VoiceDirect {
         tools(live: false).compactMap { tool in
             guard let name = tool["name"] as? String, localTools.contains(name),
                   let description = tool["description"], let schema = tool["parameters"] else { return nil }
-            return ["type": "function", "name": name, "description": description, "inputSchema": schema]
+            var input = schema
+            #if os(iOS) && canImport(ScreenCaptureKit)
+            if #available(iOS 27, *), name == "look", var object = input as? [String: Any],
+               var properties = object["properties"] as? [String: Any] {
+                properties["recent_seconds"] = [
+                    "type": "integer", "minimum": 1, "maximum": 5,
+                    "description": "Only if the owner asks about a previous screen or a recent change. With display sharing on, include one historical frame about this many seconds ago. Use the current read only for actions."
+                ] as [String: Any]
+                object["properties"] = properties
+                input = object
+            }
+            #endif
+            return ["type": "function", "name": name, "description": description, "inputSchema": input]
         }
     }
 

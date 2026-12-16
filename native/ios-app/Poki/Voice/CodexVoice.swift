@@ -56,6 +56,13 @@ final class CodexVoice: SubscriptionVoice {
     @ObservationIgnored private var running = false
     @ObservationIgnored private var needsAccountReload = false
     @ObservationIgnored private var active: UUID?
+    var screenSession: UUID? { active }
+
+    func stopScreenShare() {
+        #if os(iOS) && canImport(ScreenCaptureKit)
+        if #available(iOS 27, *) { VoiceScreenShare.shared.stop(for: active) }
+        #endif
+    }
     @ObservationIgnored private var loginAttempt: UUID?
     @ObservationIgnored private var loginID: String?
     @ObservationIgnored private var thread: String?
@@ -92,6 +99,7 @@ final class CodexVoice: SubscriptionVoice {
     private var homePath: String { codexHome.path(percentEncoded: false) }
 
     func prepare(onEvent: @escaping (String, JSON) -> Void, onTool: @escaping (String, String) async -> PhoneAnswer) async throws {
+        stopScreenShare()
         let generation = UUID()
         active = generation
         resetTurnSync()
@@ -134,6 +142,7 @@ final class CodexVoice: SubscriptionVoice {
     }
 
     func stop() {
+        stopScreenShare()
         active = nil
         sessionInstructions = nil
         resetTurnSync()
@@ -418,9 +427,29 @@ final class CodexVoice: SubscriptionVoice {
                     }
                 }
                 guard self.active == active else { reject("session ended"); return }
+                #if os(iOS) && canImport(ScreenCaptureKit)
+                let seconds = VoiceScreenWindow.requestedSeconds(tool: name, arguments: argumentsText)
+                var ticket: VoiceScreenWindow.Ticket?
+                if #available(iOS 27, *), let seconds {
+                    ticket = VoiceScreenShare.shared.ticket(for: active, seconds: seconds)
+                }
+                #endif
                 let answer = await onTool(name, argumentsText)
                 guard self.active == active else { reject("session ended"); return }
-                var content: [[String: Any]] = [["type": "inputText", "text": String(answer.text.prefix(6000))]]
+                var content: [[String: Any]] = []
+                #if os(iOS) && canImport(ScreenCaptureKit)
+                if #available(iOS 27, *), seconds != nil, !answer.failed {
+                    if let ticket, let screen = answer.screen, !screen.isEmpty,
+                       !VoicePhoneResult.detectStaleScreenshot(in: answer.text),
+                       !VoicePhoneResult.detectWaitingForOwner(in: answer.text) {
+                        content = VoiceScreenShare.shared.history(for: active, ticket: ticket)
+                    }
+                    if content.isEmpty {
+                        content.append(["type": "inputText", "text": "No historical frame available. Do not infer the previous screen."])
+                    }
+                }
+                #endif
+                content.append(["type": "inputText", "text": String(answer.text.prefix(6000))])
                 var attachedImage = false
                 if let screen = answer.screen, !screen.isEmpty {
                     content.append(["type": "inputImage", "imageUrl": "data:image/jpeg;base64,\(screen.base64EncodedString())"])

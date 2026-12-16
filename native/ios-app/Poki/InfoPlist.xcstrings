@@ -200,19 +200,19 @@
         "en" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Poki listens to app audio you choose to share so it can answer questions about it."
+            "value" : "Poki uses the app audio or display you share to answer questions. During screen sharing, ChatGPT can receive a recent display image."
           }
         },
         "zh-Hans" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Poki 会听你选择共享的 App 声音，用来回答相关问题。"
+            "value" : "Poki 使用你共享的 App 声音或屏幕回答问题。共享屏幕时，ChatGPT 可收到一张最近的画面。"
           }
         },
         "zh-Hant" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Poki 會聽你選擇共享的 App 聲音，用來回答相關問題。"
+            "value" : "Poki 使用你共享的 App 聲音或螢幕回答問題。共享螢幕時，ChatGPT 可收到一張最近的畫面。"
           }
         }
       }

@@ -1,6 +1,150 @@
 {
   "sourceLanguage": "en",
   "strings": {
+    "Share Screen": {
+      "localizations": {
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "共享屏幕"
+          }
+        },
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "共享螢幕"
+          }
+        }
+      }
+    },
+    "Stop Sharing": {
+      "localizations": {
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "停止共享"
+          }
+        },
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "停止共享"
+          }
+        }
+      }
+    },
+    "Cancel Sharing": {
+      "localizations": {
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "取消共享"
+          }
+        },
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "取消共享"
+          }
+        }
+      }
+    },
+    "Pause Actions": {
+      "localizations": {
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "暂停操作"
+          }
+        },
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "暫停操作"
+          }
+        }
+      }
+    },
+    "Resume Actions": {
+      "localizations": {
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "恢复操作"
+          }
+        },
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "繼續操作"
+          }
+        }
+      }
+    },
+    "Choose Display": {
+      "localizations": {
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "选择屏幕"
+          }
+        },
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "選擇螢幕"
+          }
+        }
+      }
+    },
+    "Share this display with ChatGPT?": {
+      "localizations": {
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "与 ChatGPT 共享此屏幕？"
+          }
+        },
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "與 ChatGPT 共享此螢幕？"
+          }
+        }
+      }
+    },
+    "Screen sharing unavailable. Voice is still on.": {
+      "localizations": {
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "暂时无法共享屏幕，语音通话仍在继续。"
+          }
+        },
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "暫時無法共享螢幕，語音通話仍在繼續。"
+          }
+        }
+      }
+    },
+    "Poki keeps up to six seconds of display images in memory, including notifications and other apps. When ChatGPT requests a previous view, it receives one earlier image with the current screen. Stop sharing clears the buffer. Ordinary phone tools can still read the current screen.": {
+      "localizations": {
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Poki 在内存中最多保留 6 秒的屏幕画面，可能包括通知和其他 App。ChatGPT 请求回看时，会同时收到一张之前的画面和当前屏幕。停止共享会清空缓存。普通手机工具仍可读取当前屏幕。"
+          }
+        },
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Poki 在記憶體中最多保留 6 秒的螢幕畫面，可能包括通知和其他 App。ChatGPT 要求回看時，會同時收到一張先前的畫面和目前的螢幕。停止共享會清空快取。一般手機工具仍可讀取目前的螢幕。"
+          }
+        }
+      }
+    },
     "!": {
       "localizations": {
         "zh-Hans": {

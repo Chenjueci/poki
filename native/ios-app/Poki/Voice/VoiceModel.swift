@@ -864,6 +864,19 @@ final class VoiceModel {
     }
     private var liveCallerSpeech = LiveCallerSpeech()
     private var actionGate: VoiceActionGate = .active
+
+    var chatGPTScreenSession: UUID? {
+        guard usesCodexLive, ready, holdingMicrophone, appAudio == nil, liveCloseTimeout == nil else { return nil }
+        return (codex as? CodexVoice)?.screenSession
+    }
+
+    var phoneActionsPaused: Bool { actionGate == .paused }
+
+    func togglePhoneActions() {
+        guard let link, chatGPTScreenSession != nil else { return }
+        if phoneActionsPaused { resumePhoneActions(on: link) }
+        else { pausePhoneActions(on: link) }
+    }
     private var quietMode = false
     private var realtimeTurnDisposition: TurnDisposition = .normal
     private var codexTurnDisposition: TurnDisposition = .normal
@@ -1755,9 +1768,12 @@ final class VoiceModel {
         stop()
     }
 
-    /// Ends the conversation. Calls already running keep running; the next session hears how they ended.
+    /// End cancels the ChatGPT call’s pending phone work. Other transports retain their receipt handling.
     func stop() {
         guard liveCloseTimeout == nil else { return }
+        if usesCodexLive {
+            for operation in livePhoneOperations.values { operation.cancel() }
+        }
         releaseOpeningCapture(session: session)
         if let dictation {
             dictation.cancel()
@@ -3376,7 +3392,8 @@ final class VoiceModel {
 
     private func pausePhoneActions(on link: VoiceConnection) {
         let alreadyPaused = actionGate == .paused
-        trace("phone actions paused by voice command")
+        if usesCodexLive { (codex as? CodexVoice)?.stopScreenShare() }
+        trace("phone actions paused")
         actionGate = .paused
         activeLocalDelegationCancellation?.cancel()
         for operation in livePhoneOperations.values { operation.cancel() }
@@ -3384,7 +3401,7 @@ final class VoiceModel {
     }
 
     private func resumePhoneActions(on link: VoiceConnection) {
-        trace("phone actions resumed by voice command")
+        trace("phone actions resumed")
         actionGate = .active
         liveSpeechStopped = false
         link.setRemoteVolume(muted || quietMode ? 0 : 1)
@@ -3595,8 +3612,12 @@ final class VoiceModel {
             }
         }
         var result = await runPhoneToolResult(name, arguments: arguments, cancellation: operation)
-        let stale = await reobserveFreshScreenIfStale(&result, cancellation: operation) { number == self.session }
-        if stale.rejected {
+        let stale = await reobserveFreshScreenIfStale(&result, cancellation: operation) {
+            number == self.session && !operation.isCancelled
+        }
+        if operation.isCancelled {
+            result = VoicePhoneResult(text: "Step interrupted. Verify the screen before retrying.", failed: true, screen: nil)
+        } else if stale.rejected {
             result.text += Self.screenFailureNote("Screenshot unavailable", reason: "stale pre-action screenshot rejected")
         }
         if number == session {
@@ -3616,7 +3637,7 @@ final class VoiceModel {
             recordActionEnd(call: codexCall, state: state, timing: timing)
             recordResultDelivered(call: codexCall, at: endMoment)
         }
-        return (result.text, result.failed, result.screen)
+        return (result.text, result.failed, result.waitingForOwner ? nil : result.screen)
     }
 
     private func reobserveFreshScreenIfStale(
@@ -5294,6 +5315,7 @@ final class VoiceModel {
         )
         let goalLabel = record.goalID.map { "\($0) r\(record.revision ?? 1)" } ?? "none"
         log.add("voice", "utterance [\(record.source.rawValue)] relation=\(record.relation.rawValue) goal=\(goalLabel) scope=\(record.replacementScope.rawValue) fresh=\(record.needsFreshEvidence)")
+        if record.relation == .stop, usesCodexLive { (codex as? CodexVoice)?.stopScreenShare() }
         guard let link else {
             if record.relation == .stop {
                 for operation in livePhoneOperations.values { operation.cancel() }

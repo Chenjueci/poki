@@ -1,0 +1,65 @@
+#if os(iOS) && canImport(ScreenCaptureKit)
+import SwiftUI
+
+@available(iOS 27, *)
+struct VoiceLiveControls: View {
+    let voice: VoiceModel
+    let call: UUID
+    private let share = VoiceScreenShare.shared
+    @State private var confirming = false
+
+    var body: some View {
+        let selected = share.owner == call
+        VStack(alignment: .leading, spacing: 4) {
+            ViewThatFits(in: .horizontal) {
+                HStack(spacing: 8) { actions(selected) }.fixedSize(horizontal: true, vertical: false)
+                VStack(alignment: .leading, spacing: 4) { actions(selected) }
+            }
+            if share.failed {
+                Text("Screen sharing unavailable. Voice is still on.")
+                    .font(.footnote).foregroundStyle(.secondary)
+            }
+        }
+        .alert("Share this display with ChatGPT?", isPresented: $confirming) {
+            Button("Cancel", role: .cancel) {}
+            Button("Choose Display") {
+                guard voice.chatGPTScreenSession == call, !voice.phoneActionsPaused else { return }
+                share.choose(for: call)
+            }
+        } message: {
+            Text("Poki keeps up to six seconds of display images in memory, including notifications and other apps. When ChatGPT requests a previous view, it receives one earlier image with the current screen. Stop sharing clears the buffer. Ordinary phone tools can still read the current screen.")
+        }
+    }
+
+    @ViewBuilder private func actions(_ selected: Bool) -> some View {
+        Button {
+            if selected { share.stop(for: call) } else { confirming = true }
+        } label: {
+            if selected {
+                if share.running {
+                    Label("Stop Sharing", systemImage: "stop.circle.fill")
+                } else {
+                    Label("Cancel Sharing", systemImage: "xmark.circle")
+                }
+            } else {
+                Label("Share Screen", systemImage: "rectangle.on.rectangle")
+            }
+        }
+        .tint(selected ? Color.red : Color.accentColor)
+        .disabled(!selected && (voice.phoneActionsPaused || share.owner != nil))
+        .accessibilityIdentifier("composer.talk.share")
+        .buttonStyle(.bordered)
+        Button {
+            voice.togglePhoneActions()
+        } label: {
+            if voice.phoneActionsPaused {
+                Label("Resume Actions", systemImage: "play.fill")
+            } else {
+                Label("Pause Actions", systemImage: "pause.fill")
+            }
+        }
+        .buttonStyle(.bordered)
+        .accessibilityIdentifier("composer.talk.pauseActions")
+    }
+}
+#endif

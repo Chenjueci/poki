@@ -758,6 +758,9 @@ final class HistoryCapture: ObservableObject {
 
     private func deviceLockChanged() {
         guard lockedOrDark else { return }
+        #if os(iOS) && canImport(ScreenCaptureKit)
+        if #available(iOS 27, *) { VoiceScreenShare.shared.stop() }
+        #endif
         HistoryLock.shared.lock()
         HistoryStore.shared.close()
         // A run with no end is held through the lock and keeps its tunnel: unlocked on
