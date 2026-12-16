@@ -2721,7 +2721,11 @@ final class Computer: @unchecked Sendable {
     }
 
     private func stabilityElements(_ elements: [Element], screen: ScreenSize) -> [Element] {
-        listable(elements, screen).filter { element in
+        stableCandidates(listable(elements, screen))
+    }
+
+    private func stableCandidates(_ visible: [Element]) -> [Element] {
+        visible.filter { element in
             guard element.type != "ScrollBar" else { return false }
             let lower = element.text.lowercased()
             return !lower.contains("scroll bar") && !element.text.contains("滚动条") && !element.text.contains("捲動軸")
@@ -2731,6 +2735,10 @@ final class Computer: @unchecked Sendable {
     private func layoutSettled(previous: [Element], current: [Element], screen: ScreenSize, tolerance: Double = 1.5) -> Bool {
         let a = stabilityElements(previous, screen: screen)
         let b = stabilityElements(current, screen: screen)
+        return sameLayout(a, b, tolerance: tolerance)
+    }
+
+    private func sameLayout(_ a: [Element], _ b: [Element], tolerance: Double) -> Bool {
         guard a.count == b.count else { return false }
         for (x, y) in zip(a, b) {
             guard x.key == y.key,
@@ -3065,7 +3073,7 @@ final class Computer: @unchecked Sendable {
     private func settledPause(_ pause: Double, before: String, generation: UInt64, earliestAllowedAt: Double, beforePicture: PictureSketch?, until: Double, wantPicture: Bool = true, requirePictureDiff: Bool = true) async -> (waited: Double, settled: Bool, observation: FreshScreenObservation?) {
         let began = now()
         guard let screen = size else { await sleep(seconds: pause); return (pause, false, nil) }
-        var lastElements: [Element]?
+        var previousCandidates: [Element]?
         var lastChanged: (tree: (elements: [Element], foreground: Foreground), treeAt: Double)?
         var samples = 0
         var targetAt: Double?
@@ -3083,7 +3091,7 @@ final class Computer: @unchecked Sendable {
                     sampleTimeout = left
                 }
             } else {
-                let minNeeded = max(lastElements != nil ? 0.03 : 0.05, maxSampleTook * 0.95)
+                let minNeeded = max(previousCandidates != nil ? 0.03 : 0.05, maxSampleTook * 0.95)
                 guard left >= minNeeded else { break }
                 sampleTimeout = left
             }
@@ -3096,16 +3104,20 @@ final class Computer: @unchecked Sendable {
             lastTreeDuration = sampleTook
             maxSampleTook = max(maxSampleTook, sampleTook)
             samples += 1
-            let signature = listable(tree.elements, screen).map { "\($0.key)\($0.stateMark)@\($0.frame.described)" }.joined(separator: ";")
-            let wasUnset = lastElements == nil
+            // Share visibility filtering and deduplication between the signature
+            // and layout comparison. Keep the full tree for the final observation.
+            let visible = listable(tree.elements, screen)
+            let signature = visible.map { "\($0.key)\($0.stateMark)@\($0.frame.described)" }.joined(separator: ";")
+            let wasUnset = previousCandidates == nil
             if !signature.isEmpty, signature != before {
                 if targetAt == nil { targetAt = treeAt }
-                if let previous = lastElements, layoutSettled(previous: previous, current: tree.elements, screen: screen) {
+                let candidates = stableCandidates(visible)
+                if let previous = previousCandidates, sameLayout(previous, candidates, tolerance: 1.5) {
                     let waited = treeAt - began
                     let observation = await finalizeSettledPauseTree(tree, treeAt: treeAt, waited: waited, samples: samples, targetAt: targetAt, generation: generation, earliestAllowedAt: earliestAllowedAt, beforePicture: beforePicture, until: until, wantPicture: wantPicture, requirePictureDiff: requirePictureDiff)
                     return (waited, true, observation)
                 }
-                lastElements = tree.elements
+                previousCandidates = candidates
                 lastChanged = (tree, treeAt)
                 if wasUnset {
                     if wantPicture, selectedPane == nil, tree.foreground.pokiPane == nil, !config.isPoki(tree.foreground) {
@@ -3117,7 +3129,7 @@ final class Computer: @unchecked Sendable {
                     continue
                 }
             } else {
-                lastElements = nil
+                previousCandidates = nil
                 lastChanged = nil
             }
             let sleepFor = min(pollWait, max(0, pause - (now() - began) - 0.03))

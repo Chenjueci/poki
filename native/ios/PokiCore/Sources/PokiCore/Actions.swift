@@ -820,12 +820,20 @@ extension Computer {
             // source unrecorded because the reads cannot establish a change.
             let landedBy = min(until - 0.3, now() + 2.5)
             if let beforeTap, !text.isEmpty {
+                var backoff = ReadBackoff(quick: config.quickRead())
+                var previousRead = 0.0
+                let firstRegularCheck = now() + 0.25
                 while !Task.isCancelled, now() < landedBy {
-                    await sleep(seconds: 0.25)
-                    guard !Task.isCancelled,
-                          let seen = try? await runner.tree(timeout: 0.8, format: config.treeFormat),
-                          appBeforeTap == nil || seen.foreground.bundleID == appBeforeTap,
-                          let value = pasteValue(in: seen.elements) else { break }
+                    await sleep(seconds: backoff.next(remaining: landedBy - now(), previousRead: previousRead))
+                    let began = now()
+                    guard !Task.isCancelled, began < landedBy else { break }
+                    let seen = try? await runner.tree(timeout: min(0.8, landedBy - began), format: config.treeFormat)
+                    previousRead = now() - began
+                    if let seen, let appBeforeTap, seen.foreground.bundleID != appBeforeTap { break }
+                    guard let seen, let value = pasteValue(in: seen.elements) else {
+                        if now() < firstRegularCheck { continue }
+                        break
+                    }
                     if value != beforeTap, value.contains(text) {
                         if now() <= landedBy { await runner.confirmInput() }
                         await restore()
@@ -1094,6 +1102,8 @@ extension Computer {
         // within 5 s), is the first: on a slow runner (the CI simulator read in 4.5 s) two reads
         // do not fit an action's time, and the screen that matches the read before held still.
         var last: String? = settled && text == nil && lastTreeAt.map({ now() - $0 < 5 }) == true ? signature(lastElements) : nil
+        let needle = text?.lowercased()
+        var backoff = ReadBackoff(quick: config.quickRead() && needle != nil && !gone && !settled)
         var reads = 0
         // A read takes as long as the runner needs (up to readTimeout, within the action's time),
         // not the window: a phone that reads in 2.5 s still gets its answer. "Settled" gets a second
@@ -1103,6 +1113,8 @@ extension Computer {
         while now() < limit || (settled && text == nil && reads == 1 && until - now() > 1.5) {
             let room = until - now() - 0.9
             guard room >= 0.3 else { break }
+            try Task.checkCancellation()
+            let began = now()
             if let seen = try? await runner.tree(timeout: Swift.min(config.readTimeout, room), format: config.treeFormat) {
                 reads += 1
                 let elements = listable(seen.elements, screen)
@@ -1111,12 +1123,12 @@ extension Computer {
                     let sig = signature(elements)
                     if sig == last { return "wait_until: \(what) after \(ms) ms" }
                     last = sig
-                } else if let text {
-                    let present = elements.contains { $0.text.lowercased().contains(text.lowercased()) }
+                } else if let needle {
+                    let present = elements.contains { $0.text.lowercased().contains(needle) }
                     if present != gone { return "wait_until: \(what) after \(ms) ms" }
                 }
             }
-            if now() < limit { await sleep(seconds: Swift.min(0.25, Swift.max(0, limit - now()))) }
+            if now() < limit { await sleep(seconds: backoff.next(remaining: limit - now(), previousRead: now() - began)) }
         }
         return "wait_until: not seen within \(Int(((limit - started) * 1000).rounded())) ms that \(what) (\(reads) reads)"
     }
