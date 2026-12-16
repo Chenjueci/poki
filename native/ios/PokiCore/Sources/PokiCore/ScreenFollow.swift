@@ -16,7 +16,7 @@ extension Computer {
         let deadline = min(now() + Double(milliseconds) / 1000, until - config.readTimeout - 0.3)
         let runnerState = host.currentRunner
         var candidate: String?
-        var delay = 0.08
+        var delay = 0.055
         var samples = 0
         while deadline - now() > 0.045 {
             guard !PhoneOperationCancellation.stopped, !handoffWaiting, approvals.pending == nil,
@@ -32,12 +32,14 @@ extension Computer {
             if !signature.isEmpty && signature != baseline {
                 if candidate == signature { return .changed }
                 candidate = signature
-                delay = 0.08
+                // A second matching read is still mandatory. Confirm a candidate
+                // quickly, backing off while the page stays unchanged.
+                delay = 0.035
             } else {
                 candidate = nil
             }
             await sleep(seconds: min(delay, max(0, deadline - now())))
-            delay = min(0.25, delay * 1.5)
+            delay = min(0.20, delay * 1.6)
         }
         return samples > 0 ? .elapsed : .unavailable
     }

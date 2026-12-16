@@ -143,6 +143,7 @@ final class Computer: @unchecked Sendable {
     var lastWorkingApp: Foreground?
     private var selectedPane: (side: String, identity: String, app: String, other: String, session: String?)?
     private let workspaceOwner = LockedBox<String?>(nil)
+    var hasSelectedVoicePane: Bool { selectedPane != nil }
     var hasLocalWorkspace: Bool { workspaceOwner.value != nil }
     func heldByLocalTask(otherThan session: String?) -> Bool {
         workspaceOwner.value.map { $0 != session } ?? false
@@ -261,7 +262,7 @@ final class Computer: @unchecked Sendable {
     var lastElements: [Element] { listed.map(\.element) }
     var layout: Layout { Layout(all: lastAll, screen: size ?? ScreenSize(width: 10_000, height: 10_000)) }
 
-    static let settle: [String: Double] = ["tap": 0.45, "type": 0.25, "key": 0.3, "swipe": 0.6, "drag": 0.35, "adjust": 0.2, "long_press": 0.4, "pinch": 0.6, "button": 0.7, "launch": 0.9, "scroll_to": 0.2, "wait": 0, "wait_until": 0, "run_read": 0]
+    static let settle: [String: Double] = ["tap": 0.45, "keypad": 0.45, "type": 0.25, "key": 0.3, "swipe": 0.6, "drag": 0.35, "adjust": 0.2, "long_press": 0.4, "pinch": 0.6, "button": 0.7, "launch": 0.9, "scroll_to": 0.2, "wait": 0, "wait_until": 0, "run_read": 0]
     static let lineLimit = 120
     static let textLimit = 160
 
@@ -780,7 +781,7 @@ final class Computer: @unchecked Sendable {
                   let bundle = lastForeground?.bundleID, !bundle.isEmpty, bundle != "com.apple.springboard",
                   await followUnlocked() else { return blocked }
         }
-        let earlyUnlock = await unlockBeforeSession(forLocalTask: !following && local && localTask != nil, session: session)
+        let earlyUnlock = await unlockBeforeSession(forLocalTask: !VoiceGlance.navigation && !following && local && localTask != nil, session: session)
         if earlyUnlock == .failed { return Self.unlockFailed }
         let until: Double
         let revision: UInt64?
@@ -791,7 +792,7 @@ final class Computer: @unchecked Sendable {
         if let selectedPane, selectedPane.session != session, (hasLocalWorkspace || !beginsTask() || pane == nil) { return workspaceInUse() }
         async let locked = isLocked()
         var unlocked = false
-        if !following, localTask != nil, await locked, approvals.pending == nil, !handoffWaiting {
+        if !VoiceGlance.navigation, !following, localTask != nil, await locked, approvals.pending == nil, !handoffWaiting {
             if earlyUnlock == .unlocked { return Self.unlockFailed }
             switch await unlockForLocalTask(until: until) {
             case .unlocked: unlocked = true
@@ -819,7 +820,12 @@ final class Computer: @unchecked Sendable {
         }
         let begins = beginsTask() || recordingTask != localTask || (pane != nil && origin?.session != session)
         if begins { beginRecording(task: localTask); typedText = nil }
-        var result = restartNote(await readAndReply(until: until, full: full, wantPicture: wantPicture, fullPicture: fullPicture))
+        var preflight: Reading?
+        if local, localTask == "owner-voice", !following, !unlocked, pane == nil, !full, wantPicture, !fullPicture,
+           VoiceGlance.current != nil, !(await locked) {
+            preflight = await consumeVoiceGlance()
+        }
+        var result = restartNote(await readAndReply(until: until, full: full, reading: preflight, wantPicture: wantPicture, fullPicture: fullPicture))
         if let follow {
             guard !PhoneOperationCancellation.stopped, !handoffWaiting, approvals.pending == nil,
                   let originalApp, result.readApp == originalApp, await followUnlocked() else {
@@ -1460,7 +1466,7 @@ final class Computer: @unchecked Sendable {
         let harmless = actions.allSatisfy { $0["wait"] != nil || $0["wait_until"] != nil || $0["handoff"] != nil }
         let onlyButtons = actions.allSatisfy { $0["button"] != nil || $0["wait"] != nil }
         let authorization: AuthorizationWait = local ? (needsCurrentScreen ? .freshScreen : .ready) : .none
-        let earlyUnlock = await unlockBeforeSession(forLocalTask: local && localTask != nil && !harmless && !onlyButtons, session: session)
+        let earlyUnlock = await unlockBeforeSession(forLocalTask: !VoiceGlance.navigation && local && localTask != nil && !harmless && !onlyButtons, session: session)
         if earlyUnlock == .failed { return Self.unlockFailed }
         if earlyUnlock == .unlocked { started = now() }
         switch await waitForRunner(until: started + config.toolDeadline, authorization: authorization) {
@@ -1507,8 +1513,16 @@ final class Computer: @unchecked Sendable {
             result.waitingForOwner = true
             return result
         }
+        if VoiceGlance.navigation {
+            if actions.first?["swipe"] != nil {
+                guard let bundle = await voiceFront(), bundle == lastForeground?.bundleID else { return Self.stoppedResult }
+            }
+            guard availableToVoice(), await followUnlocked() else {
+                return Self.stoppedResult
+            }
+        }
         if !onlyButtons, await isLocked() {
-            guard localTask != nil, !harmless else {
+            guard !VoiceGlance.navigation, localTask != nil, !harmless else {
                 return ToolResult(text: "screen: locked. Nothing was sent. The owner has to unlock the phone; call look once they have.", jpeg: nil, isError: true, waitingForOwner: true)
             }
             if earlyUnlock == .unlocked { return Self.unlockFailed }
@@ -1638,7 +1652,7 @@ final class Computer: @unchecked Sendable {
         let actionsStarted = now()
         let approved = approvedNote == nil ? [:] : Dictionary(steps.map { ($0.at, $0.reason) }, uniquingKeysWith: { a, _ in a })
         let movedBefore = actions[..<(actions.count - toRun.count)].contains { ActionKind($0)?.changesScreen($0) == true }
-        let (moreDid, moreError, moreKind, moreReplayedSkills, beforeLastChange) = await run(toRun, started: started, until: until, numberedFrom: actions.count - toRun.count, moved: movedBefore, approved: approved, onActionSucceeded: onActionSucceeded)
+        let (moreDid, moreError, moreKind, moreReplayedSkills, beforeLastChange) = await run(toRun, started: started, until: until, numberedFrom: actions.count - toRun.count, moved: movedBefore, approved: approved, voiceKeys: byOwnersVoice && local && localTask == "owner-voice" && sensitive == nil && !finish, onActionSucceeded: onActionSucceeded)
         // Baseline immediately before the final screen-changing action: nil when an earlier step
         // changed the screen without a settled read before the final step, preventing stale pre-batch
         // comparisons from ending the settle pause early.
@@ -1695,8 +1709,11 @@ final class Computer: @unchecked Sendable {
                 // Any settle pause can finish as soon as the screen has changed from the state before
                 // the last screen-changing action and two consecutive reads agree, avoiding fixed
                 // 200-900 ms waits on responsive apps.
-                let requirePictureDiff = pause >= 0.6 && singleStep
-                let outcome = await settledPause(pause, before: seen, generation: generation, earliestAllowedAt: readStarted, beforePicture: stepBeforePicture, until: until, wantPicture: wantPicture, requirePictureDiff: requirePictureDiff)
+                let keypad = lastKind == "keypad"
+                let requirePictureDiff = keypad || (pause >= 0.6 && singleStep)
+                let outcome = await settledPause(pause, before: seen, generation: generation, earliestAllowedAt: readStarted,
+                                                 beforePicture: keypad ? beforePicture : stepBeforePicture, until: until,
+                                                 wantPicture: wantPicture, requirePictureDiff: requirePictureDiff, keypad: keypad)
                 did.append(outcome.settled ? "read after \(Int((outcome.waited * 1000).rounded())) ms: the screen had changed and held still" : "paused \(Int((outcome.waited * 1000).rounded())) ms before reading")
                 if let reused = outcome.observation {
                     screenObservation = reused
@@ -2012,7 +2029,7 @@ final class Computer: @unchecked Sendable {
     /// deadline. Stops at the first that fails.
     /// `moved`: an action sent before these may have changed the screen (`ActionKind.changesScreen`). `approved`: why the owner
     /// approved an action, by its number in the do.
-    func run(_ actions: [JSON], started: Double, until: Double, numberedFrom offset: Int = 0, moved: Bool = false, approved: [Int: String] = [:], onActionSucceeded: PokiCore.ActionSucceeded?) async -> (did: [String], error: String?, lastKind: String?, replayedSkills: [String], beforeLastChange: [Element]?) {
+    func run(_ actions: [JSON], started: Double, until: Double, numberedFrom offset: Int = 0, moved: Bool = false, approved: [Int: String] = [:], voiceKeys: Bool = false, onActionSucceeded: PokiCore.ActionSucceeded?) async -> (did: [String], error: String?, lastKind: String?, replayedSkills: [String], beforeLastChange: [Element]?) {
         var did: [String] = []
         var replayedSkills: [String] = []
         var error: String?
@@ -2028,6 +2045,12 @@ final class Computer: @unchecked Sendable {
         // Screen known immediately before the action recorded in `changed`.
         var beforeChanged: [Element]?
         defer { if let line = logError ?? error { failureLog.value = line } }
+        if voiceKeys, !moved, offset == 0, approved.isEmpty, onActionSucceeded == nil,
+           let batch = await voiceKeypad(actions, until: until - config.readTimeout - 0.5) {
+            // The whole gesture was submitted from one verified layout. Use that
+            // baseline to finish early only after two matching post-input reads.
+            return (batch.sent, batch.error, batch.error == nil ? "keypad" : nil, [], batch.error == nil ? lastAll : nil)
+        }
         for (i, action) in actions.enumerated() {
             let index = offset + i
             let check = moved
@@ -3111,10 +3134,11 @@ final class Computer: @unchecked Sendable {
     /// screen lists nothing). A read is given only the time left, and one slower than that left is not
     /// begun again: the pause is never longer than it was, and a read cut short by it is not taken
     /// for a runner gone. A read that fails ends the sampling, and the rest of the pause is slept.
-    private func settledPause(_ pause: Double, before: String, generation: UInt64, earliestAllowedAt: Double, beforePicture: PictureSketch?, until: Double, wantPicture: Bool = true, requirePictureDiff: Bool = true) async -> (waited: Double, settled: Bool, observation: FreshScreenObservation?) {
+    private func settledPause(_ pause: Double, before: String, generation: UInt64, earliestAllowedAt: Double, beforePicture: PictureSketch?, until: Double, wantPicture: Bool = true, requirePictureDiff: Bool = true, keypad: Bool = false) async -> (waited: Double, settled: Bool, observation: FreshScreenObservation?) {
         let began = now()
         guard let screen = size else { await sleep(seconds: pause); return (pause, false, nil) }
         var previousCandidates: [Element]?
+        var keypadCandidate: String?
         var lastChanged: (tree: (elements: [Element], foreground: Foreground), treeAt: Double)?
         var samples = 0
         var targetAt: Double?
@@ -3149,6 +3173,22 @@ final class Computer: @unchecked Sendable {
             // and layout comparison. Keep the full tree for the final observation.
             let visible = listable(tree.elements, screen)
             let signature = visible.map { "\($0.key)\($0.stateMark)@\($0.frame.described)" }.joined(separator: ";")
+            if keypad {
+                guard !PhoneOperationCancellation.stopped, tree.foreground.bundleID == "com.apple.calculator",
+                      tree.foreground.pokiPane == nil, Self.safeVoiceLayout(tree.elements) else { break }
+                // An unchanged keypad can surround a display that is still updating.
+                // Compare values too and only start capture once the result repeats.
+                if signature != keypadCandidate {
+                    keypadCandidate = signature
+                    previousCandidates = nil
+                    if signature != before {
+                        previousCandidates = stableCandidates(visible)
+                        targetAt = treeAt
+                        await sleep(seconds: min(0.035, max(0, pause - (now() - began))))
+                        continue
+                    }
+                }
+            }
             let wasUnset = previousCandidates == nil
             if !signature.isEmpty, signature != before {
                 if targetAt == nil { targetAt = treeAt }
@@ -3180,7 +3220,7 @@ final class Computer: @unchecked Sendable {
         // When a heavy-app accessibility read already consumed most of the settle window and
         // confirmed the screen changed, reuse that tree and its prepared screenshot instead of
         // cancelling both and forcing readAndReply to perform a redundant tree + screenshot read.
-        if let changed = lastChanged, maxSampleTook >= min(pause * 0.5, 0.20) {
+        if !keypad, let changed = lastChanged, maxSampleTook >= min(pause * 0.5, 0.20) {
             let waited = now() - began
             let observation = await finalizeSettledPauseTree(changed.tree, treeAt: changed.treeAt, waited: waited, samples: samples, targetAt: targetAt, generation: generation, earliestAllowedAt: earliestAllowedAt, beforePicture: beforePicture, until: until, wantPicture: wantPicture, requirePictureDiff: requirePictureDiff)
             if let observation {

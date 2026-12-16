@@ -56,6 +56,9 @@ final class CodexVoice: SubscriptionVoice {
     @ObservationIgnored private var running = false
     @ObservationIgnored private var needsAccountReload = false
     @ObservationIgnored private var active: UUID?
+    @ObservationIgnored private var toolStream = VoiceToolStream()
+    func interruptTools() { toolStream.discardPending() }
+
     var screenSession: UUID? { active }
 
     func stopScreenShare() {
@@ -158,6 +161,8 @@ final class CodexVoice: SubscriptionVoice {
     }
 
     private func resetTurnSync() {
+        interruptTools()
+        toolStream = VoiceToolStream()
         activeTurnID = nil
         inFlightTools = 0
         toolDeliveryFailedInTurn = false
@@ -417,9 +422,18 @@ final class CodexVoice: SubscriptionVoice {
                 }
                 argumentsText = String(decoding: bytes, as: UTF8.self)
             }
+            guard VoiceToolStream.completeArguments(argumentsText) else {
+                reject("incomplete tool arguments", text: "Nothing sent. Provide one complete JSON object.")
+                interruptTools()
+                return
+            }
+            guard toolStream.accept(id: id, turn: params["turnId"] as? String ?? activeTurnID) else {
+                reject("repeated request", text: "Request ID already used or invalid. Do not repeat input. Verify the screen with a new look.")
+                return
+            }
             inFlightTools += 1
             pendingFinalSpeech = nil
-            Task {
+            toolStream.submit { [self] accepted in
                 defer {
                     if self.active == active {
                         self.inFlightTools = max(0, self.inFlightTools - 1)
@@ -427,6 +441,7 @@ final class CodexVoice: SubscriptionVoice {
                     }
                 }
                 guard self.active == active else { reject("session ended"); return }
+                guard accepted else { reject("interrupted", text: "Not sent. An earlier step was interrupted. Read the current screen before retrying."); return }
                 #if os(iOS) && canImport(ScreenCaptureKit)
                 let seconds = VoiceScreenWindow.requestedSeconds(tool: name, arguments: argumentsText)
                 var ticket: VoiceScreenWindow.Ticket?
@@ -457,6 +472,10 @@ final class CodexVoice: SubscriptionVoice {
                 }
                 let delivered = send(["id": id, "result": ["success": !answer.failed, "contentItems": content]])
                 AppLog.shared.add("voice", "Codex tool executed: \(name) (\(answer.failed ? "failed" : "ok"), image: \(attachedImage), delivered: \(delivered))")
+                if answer.failed || !delivered || VoicePhoneResult.detectWaitingForOwner(in: answer.text) ||
+                    VoicePhoneResult.detectStaleScreenshot(in: answer.text) {
+                    interruptTools()
+                }
                 if !delivered {
                     self.toolDeliveryFailedInTurn = true
                     self.pendingFinalSpeech = nil
@@ -489,6 +508,7 @@ final class CodexVoice: SubscriptionVoice {
             }
         case "poki/backend/turnCompleted":
             let status = params["status"] as? String ?? "unknown"
+            if status != "completed" { interruptTools() }
             if status == "completed", inFlightTools > 0 {
                 deferredTurnCompleted = params
                 return
@@ -500,6 +520,7 @@ final class CodexVoice: SubscriptionVoice {
             let detail = Self.formatBackendDiagnostic(params)
             AppLog.shared.add("voice", "Codex backend error: \(code), retry: \(willRetry)\(detail)")
             if !willRetry {
+                interruptTools()
                 pendingFinalSpeech = nil
                 deferredTurnCompleted = nil
                 onEvent?(method, params)

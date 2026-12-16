@@ -600,9 +600,9 @@ extension Runner {
         try await captureScreen(timeout: timeout).data
     }
 
-    func captureScreen(timeout: Double) async throws -> ScreenCapture {
+    func captureScreen(timeout: Double, countsAsMiss: Bool = true) async throws -> ScreenCapture {
         let startedAt = now()
-        if let direct = try await runDirect(method: "GET", path: "/screenshot", timeout: timeout, work: { try await $0.fetchDirectScreenshot(timeout: timeout) }) {
+        if let direct = try await runDirect(method: "GET", path: "/screenshot", timeout: timeout, countsAsMiss: countsAsMiss, work: { try await $0.fetchDirectScreenshot(timeout: timeout) }) {
             let finishedAt = now()
             let companion: ScreenshotCompanion?
             if let id = direct.companionIdentity, !id.isEmpty,
@@ -614,7 +614,7 @@ extension Runner {
             }
             return ScreenCapture(data: direct.data, companion: companion, startedAt: startedAt, finishedAt: finishedAt)
         }
-        let value = try await raw("GET", "/screenshot", timeout: timeout)
+        let value = try await raw("GET", "/screenshot", timeout: timeout, countsAsMiss: countsAsMiss)
         let finishedAt = now()
         guard let base64 = value.string ?? value["image"]?.string,
               let data = Data(base64Encoded: base64, options: .ignoreUnknownCharacters) else {

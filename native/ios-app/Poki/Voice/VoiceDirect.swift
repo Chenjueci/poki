@@ -383,6 +383,9 @@ enum VoiceDirect {
 
 
         # Coordinates and Output
+        - Send each complete phone tool call as soon as it is ready. Wait for its result before targeting a different layout. Never send partial arguments.
+        - For a stable Apple Calculator keypad, group up to six numbered digit or arithmetic key taps in a single do. Check the resulting display before reporting success. Never replay an uncertain batch.
+        - Standalone Home, Calculator, Clock and scroll shortcuts may already have been handled locally. If told so, do not repeat the gesture.
         - Prefer numbered element targets ({tap: n}) over raw [x, y] coordinates whenever the target appears in the element list.
         - If you must tap coordinates, use logical screen points matching the `screen: WxH pt` header (x in 0..W, y in 0..H). Never output 0..1000 normalized coordinates.
         - When the request refers to the current screen or foreground app, act directly in that app without switching apps or re-opening it unless necessary.

@@ -35,6 +35,7 @@ final class LiveCore: CoreSession {
         config.resolveApp = { KnownApps.launchID($0) }
         config.resolveInstalledApp = { KnownApps.installedLaunchID($0, isInstalled: Self.isInstalledOnPhone) }
         config.appNames = { SpeedOptions.appNames }
+        config.supportsVoiceKeypadBatch = transport is InProcessWDA
         config.quickRead = { SpeedOptions.quickRead }
         config.screenHistory = HistoryStore.agentSource
         core = PokiCore(config: config, host: host, transport: transport)
@@ -87,6 +88,7 @@ final class LiveCore: CoreSession {
     func saveTaskMemories(_ writes: [TaskMemoryWrite], conversation: String, task: String) -> [Int] {
         core.saveTaskMemories(writes, conversation: conversation, task: task)
     }
+    func prepareVoiceGlance(_ glance: VoiceGlance) async { await core.prepareVoiceGlance(glance) }
     func tool(_ name: String, arguments: String) async -> ToolResult { await core.tool(name, arguments: arguments) }
     /// `look`, `do` or `status` for the chat's model loop inside the app.
     /// `conversation`: the chat a `skills` call comes from, kept with a note as where it was heard.

@@ -2,6 +2,7 @@
 import AVFoundation
 import CoreImage
 import Observation
+import PokiCore
 import ScreenCaptureKit
 import UIKit
 
@@ -19,6 +20,32 @@ final class VoiceScreenShare: NSObject, SCStreamDelegate {
     @ObservationIgnored private var stream: SCStream?
     @ObservationIgnored private var output: Output?
     @ObservationIgnored private var window = VoiceScreenWindow()
+    @ObservationIgnored private var glance: VoiceGlance?
+    @ObservationIgnored private var preparing: Task<Void, Never>?
+
+    func discardGlance() {
+        glance?.revoke()
+        glance = nil
+        preparing?.cancel()
+        preparing = nil
+    }
+
+    func readAhead(for call: UUID, prepare: @escaping @MainActor (VoiceGlance) async -> Void) {
+        guard owner == call, running, !HistoryCapture.shared.screenOff else { return }
+        discardGlance()
+        let ticket = VoiceGlance()
+        glance = ticket
+        preparing = Task { @MainActor in
+            guard !Task.isCancelled else { return }
+            await prepare(ticket)
+        }
+    }
+
+    func activeGlance(for call: UUID) -> VoiceGlance? {
+        guard owner == call, running, !HistoryCapture.shared.screenOff else { return nil }
+        return glance
+    }
+
     @ObservationIgnored private var cleanup: Task<Void, Never>?
 
     func choose(for call: UUID) {
@@ -75,6 +102,7 @@ final class VoiceScreenShare: NSObject, SCStreamDelegate {
 
     func stop(failed: Bool = false) {
         guard owner != nil else { return }
+        discardGlance()
         let previous = stream
         owner = nil
         running = false

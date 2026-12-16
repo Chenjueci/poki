@@ -67,6 +67,8 @@ public struct CoreConfig: Sendable {
     /// Apps by name: `launch` takes a name, and `do` takes `app`, kept as the session's app until it
     /// is let go. Read at each call. On unless the host turns it off (the app's Testing Options).
     public var appNames: @Sendable () -> Bool = { true }
+    /// Only the in-process iPhone driver interprets per-path offsets independently.
+    public var supportsVoiceKeypadBatch = false
     /// After a launch, a swipe, a pinch or a hardware button, the screen is read as soon as it has
     /// changed and holds still, in place of the whole fixed pause. Read at each call. On unless the
     /// host turns it off (the app's Testing Options).
@@ -581,6 +583,13 @@ public final class PokiCore: @unchecked Sendable {
         }
     }
 
+    /// Best effort only. A partial transcript never queues work behind another call.
+    public func prepareVoiceGlance(_ glance: VoiceGlance) async {
+        guard gate.tryEnter() else { return }
+        defer { gate.leave() }
+        await computer.prepareVoiceGlance(glance)
+    }
+
     /// look, do or status for live voice on this phone, with the same queue and approval rules as chat.
     /// The local task identity also lets voice use the owner's automatic unlock setting.
     /// The Voice tab acts for the owner, so a step handed to the owner does not hold its input back.
@@ -1029,6 +1038,12 @@ public final class PokiCore: @unchecked Sendable {
                         return ToolResult(text: "pane must be left, right, or auto", jpeg: nil, isError: true)
                     }
                     return await computer.look(followMS: followMS, full: args["full"]?.bool ?? false, pane: args["pane"]?.string, session: session, local: local, expectedApps: expectedApps, localTask: localTask, wantPicture: wantPicture, fullPicture: fullPicture)
+                }
+                if VoiceGlance.navigation {
+                    guard local, byOwnersVoice, localTask == "owner-voice", args["app"] == nil,
+                          await computer.voiceNavigationCheck(actions, until: now() + 2) else {
+                        return ToolResult(text: "not_sent: the screen is unavailable or changed. Repeat the shortcut when ready.", jpeg: nil, isError: true)
+                    }
                 }
                 return await computer.act(actions: actions, full: args["full"]?.bool ?? false, finish: args["finish"]?.bool ?? false, session: session, answerBy: answerBy, app: args["app"], byOwnersVoice: byOwnersVoice, local: local, localTask: localTask, intent: intent, wantPicture: wantPicture, fullPicture: fullPicture, onActionSucceeded: onActionSucceeded)
             }

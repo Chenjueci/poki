@@ -1138,6 +1138,32 @@ final class VoiceModelTests: XCTestCase {
         }
     }
 
+    func testMandarinNavigationWaitsForTheFinalAndBlocksDuplicateBackendInput() async throws {
+        var dispatched: [String] = []
+        try await withMigratedLegacyCodexBridge(tag: 8, phoneTool: { name, arguments in
+            if name == "do" { dispatched.append(arguments) }
+            return ("swipe up (sent)", false, Data([1]))
+        }) { _, mock, h, _ in
+            let partial = ["role": "user", "text": "向下滚动", "itemId": "nav1"]
+            mock.pushEvent("thread/realtime/transcript/delta", partial)
+            await h.time.settle()
+            XCTAssertTrue(dispatched.isEmpty)
+            mock.pushEvent("thread/realtime/transcript/done", partial)
+            await h.time.settle()
+            XCTAssertEqual(dispatched, [VoiceNavigation.down.arguments])
+            mock.pushEvent("thread/realtime/transcript/done", partial)
+            mock.pushEvent("item/tool/call", ["tool": "do", "arguments": ["actions": [["swipe": "up"]]]], id: 921)
+            await h.time.settle()
+            XCTAssertEqual(dispatched.count, 1)
+            XCTAssertEqual(try XCTUnwrap(mock.replyResult(forID: 921))["success"] as? Bool, false)
+            h.voice.togglePhoneActions()
+            mock.pushEvent("thread/realtime/transcript/done", ["role": "user", "text": "回到主屏幕", "itemId": "nav2"])
+            await h.time.settle()
+            XCTAssertEqual(dispatched.count, 1)
+            h.voice.stop()
+        }
+    }
+
     func testLiveControlsPauseAndResumeChatGPTWithoutEndingTheCall() async throws {
         var count = 0
         try await withMigratedLegacyCodexBridge(tag: 7, phoneTool: { _, _ in

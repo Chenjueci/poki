@@ -980,6 +980,54 @@ final class VoiceModel {
     private var deferredTranscriptResponse = false
     private var activeCodexPartialItemID: String?
     private var nextCodexPartialNumber = 0
+    private var fastTurn = VoiceFastTurn()
+    private let prepareGlance: @MainActor (VoiceGlance) async -> Void
+    private var navigationTask: Task<Void, Never>?
+    private var navigationOperation: PhoneOperationCancellation?
+
+    private func cancelNavigation() {
+        navigationTask?.cancel()
+        navigationTask = nil
+        navigationOperation?.cancel()
+        navigationOperation = nil
+    }
+
+    private func clearVoiceGlance() {
+        #if os(iOS) && canImport(ScreenCaptureKit)
+        if #available(iOS 27, *), let id = (codex as? CodexVoice)?.screenSession,
+           VoiceScreenShare.shared.owner == id { VoiceScreenShare.shared.discardGlance() }
+        #endif
+    }
+
+    private func receiveVoicePrefix(_ delta: String, item: String) {
+        guard !phoneActionsPaused, ready, holdingMicrophone else { return }
+        let stopping = fastTurn.stopRequested
+        let wantsGlance = fastTurn.append(delta, itemID: item)
+        if !stopping, fastTurn.stopRequested {
+            cancelNavigation()
+            clearVoiceGlance()
+            (codex as? CodexVoice)?.interruptTools()
+            for operation in livePhoneOperations.values { operation.cancel() }
+            trace("interrupted phone work on an explicit stop prefix")
+        }
+        guard wantsGlance, !hasPendingOnDeviceApproval, !codexBusy, let id = chatGPTScreenSession else { return }
+        #if os(iOS) && canImport(ScreenCaptureKit)
+        if #available(iOS 27, *) { VoiceScreenShare.shared.readAhead(for: id, prepare: prepareGlance) }
+        #endif
+    }
+
+    private func performNavigation(_ command: VoiceNavigation, id: UUID, session number: Int) {
+        (codex as? CodexVoice)?.interruptTools()
+        if command != .up && command != .down { clearVoiceGlance() }
+        navigationTask = Task { @MainActor [weak self] in
+            guard let self, !Task.isCancelled, self.fastTurn.navigationID == id, self.session == number else { return }
+            let result = await self.runCodexTool(name: "do", arguments: command.arguments, session: number, navigation: id)
+            guard self.session == number, self.fastTurn.navigationID == id else { return }
+            self.navigationOperation = nil
+            self.navigationTask = nil
+            self.trace(result.failed ? "local navigation refused" : "local navigation sent")
+        }
+    }
     private var activeLivePartialItemID: String?
 
     var hasPendingOnDeviceApproval: Bool { goalTracker.hasPendingOnDeviceApproval }
@@ -995,6 +1043,7 @@ final class VoiceModel {
     init(clearTap: @escaping @MainActor (String, String?, String?) async -> TapClearance,
          phoneTool: @escaping @MainActor (String, String, PhoneOperationCancellation?) async -> PhoneAnswer,
          phoneToolResult: (@MainActor (String, String, PhoneOperationCancellation?) async -> VoicePhoneResult)? = nil,
+         prepareGlance: @escaping @MainActor (VoiceGlance) async -> Void = { _ in },
          holdMicrophone: @escaping @MainActor (Bool) -> Void = { _ in },
          readyCue: @escaping @MainActor () -> Void = { VoiceReadyCue.play() },
          connection: (@MainActor (@escaping @MainActor ([String: Any]) -> Void, @escaping @MainActor (String) -> Void) -> VoiceConnection)? = nil,
@@ -1010,6 +1059,7 @@ final class VoiceModel {
         self.clearTap = clearTap
         self.phoneTool = phoneTool
         self.phoneToolResult = phoneToolResult
+        self.prepareGlance = prepareGlance
         self.holdMicrophone = holdMicrophone
         self.readyCue = readyCue
         self.customConnection = connection
@@ -1771,9 +1821,6 @@ final class VoiceModel {
     /// End cancels the ChatGPT call’s pending phone work. Other transports retain their receipt handling.
     func stop() {
         guard liveCloseTimeout == nil else { return }
-        if usesCodexLive {
-            for operation in livePhoneOperations.values { operation.cancel() }
-        }
         releaseOpeningCapture(session: session)
         if let dictation {
             dictation.cancel()
@@ -1835,7 +1882,11 @@ final class VoiceModel {
     }
 
     private func endVoiceConnection() {
+        cancelNavigation()
+        clearVoiceGlance()
+        fastTurn = VoiceFastTurn()
         if usesCodexLive {
+            for operation in livePhoneOperations.values { operation.cancel() }
             codex.stop()
             usesCodexLive = false
         }
@@ -2449,6 +2500,9 @@ final class VoiceModel {
             codexBackendBusy = true
             markCodexThinking()
         case "poki/backend/turnCompleted":
+            if let status = params["status"] as? String, ["failed", "interrupted", "cancelled"].contains(status) {
+                for operation in livePhoneOperations.values where operation !== navigationOperation { operation.cancel() }
+            }
             clearCodexHandoff()
             codexBackendBusy = false
             codexTurnDisposition = .normal
@@ -2495,6 +2549,7 @@ final class VoiceModel {
                     itemID = (params["itemId"] as? String) ?? "codex-partial-\(number)-\(nextCodexPartialNumber)"
                     activeCodexPartialItemID = itemID
                 }
+                receiveVoicePrefix(delta, item: itemID)
                 goalTracker.ingestPartialUtterance(text: delta, itemID: itemID, source: defaultUtteranceSource, replace: false)
             }
         case "thread/realtime/transcript/done":
@@ -2508,12 +2563,19 @@ final class VoiceModel {
                 activeCodexPartialItemID = nil
                 let phaseAfterHearing: VoicePhase = codexWorkPending || awaitingAnswer ? .thinking : .listening
                 if text.isEmpty {
+                    clearVoiceGlance()
                     if appAudio == nil, let finishedItemID { goalTracker.clearPartialUtterance(itemID: finishedItemID) }
                     if phase == .hearing { phase = phaseAfterHearing; endIfDone() }
                     return
                 }
                 let source = VoiceBehaviorClassifier.source(from: params, transcript: text)
                 let intent = VoiceBehaviorClassifier.classify(text: text, source: source)
+                if intent != .command { clearVoiceGlance() }
+                let previousNavigation = fastTurn.navigationID
+                let local = fastTurn.finish(text, itemID: (params["itemId"] as? String) ?? finishedItemID,
+                                            eligible: intent == .command && ready && holdingMicrophone && appAudio == nil &&
+                                                !phoneActionsPaused && !hasPendingOnDeviceApproval, busy: activeCodexTools > 0)
+                if previousNavigation != fastTurn.navigationID { cancelNavigation() }
                 let trimmed = text.trimmingCharacters(in: .whitespacesAndNewlines)
                 if let finishedItemID { goalTracker.clearPartialUtterance(itemID: finishedItemID) }
                 if intent != .noise, intent != .command, !trimmed.isEmpty {
@@ -2562,6 +2624,9 @@ final class VoiceModel {
                     handleProgressQuery(on: link)
                     finishControlTurn(expectSpeech: true)
                 case .cancelTask:
+                    fastTurn.stop()
+                    cancelNavigation()
+                    (codex as? CodexVoice)?.interruptTools()
                     recordCompleteUtterance(text, itemID: finishedItemID, delegationID: nil, source: defaultUtteranceSource, on: nil)
                     quietMode = false
                     actionGate = .active
@@ -2579,7 +2644,12 @@ final class VoiceModel {
                     recordCompleteUtterance(text, itemID: finishedItemID, delegationID: nil, source: defaultUtteranceSource, on: nil)
                     restoreAudio(on: link)
                     lines.append(VoiceLine(role: .you, text: text))
-                    finishControlTurn(expectSpeech: true)
+                    if let (command, id) = local {
+                        performNavigation(command, id: id, session: number)
+                        finishControlTurn(expectSpeech: false)
+                    } else {
+                        finishControlTurn(expectSpeech: true)
+                    }
                 }
             } else if role == "assistant", !text.isEmpty {
                 openingCapture?.controller.markRemoteReplied(session: number)
@@ -3393,6 +3463,8 @@ final class VoiceModel {
     private func pausePhoneActions(on link: VoiceConnection) {
         let alreadyPaused = actionGate == .paused
         if usesCodexLive { (codex as? CodexVoice)?.stopScreenShare() }
+        cancelNavigation()
+        if usesCodexLive { (codex as? CodexVoice)?.interruptTools() }
         trace("phone actions paused")
         actionGate = .paused
         activeLocalDelegationCancellation?.cancel()
@@ -3402,6 +3474,7 @@ final class VoiceModel {
 
     private func resumePhoneActions(on link: VoiceConnection) {
         trace("phone actions resumed")
+        fastTurn.resume()
         actionGate = .active
         liveSpeechStopped = false
         link.setRemoteVolume(muted || quietMode ? 0 : 1)
@@ -3540,9 +3613,19 @@ final class VoiceModel {
         }
     }
 
-    private func runCodexTool(name: String, arguments: String, session number: Int) async -> PhoneAnswer {
+    private func runCodexTool(name: String, arguments: String, session number: Int, navigation: UUID? = nil) async -> PhoneAnswer {
         guard number == session, VoiceDirect.localTools.contains(name) else {
             return ("This voice session has ended or cannot run that tool.", true, nil)
+        }
+        guard !fastTurn.stopRequested else { return (Self.stoppedStep, true, nil) }
+        if let navigation {
+            guard navigation == fastTurn.navigationID, !Task.isCancelled else { return (Self.stoppedStep, true, nil) }
+        } else if name == "do" || name == "open_app" {
+            guard fastTurn.navigationID == nil else {
+                return ("Navigation was claimed locally. Do not repeat it. Use look to verify the current screen.", true, nil)
+            }
+            fastTurn.noteModelInput()
+            clearVoiceGlance()
         }
         guard appAudio == nil else {
             log.add("voice", "tool refused during media questions")
@@ -3611,9 +3694,21 @@ final class VoiceModel {
                 endIfDone()
             }
         }
-        var result = await runPhoneToolResult(name, arguments: arguments, cancellation: operation)
+        if navigation != nil { navigationOperation = operation }
+        var glance: VoiceGlance?
+        #if os(iOS) && canImport(ScreenCaptureKit)
+        if #available(iOS 27, *), let call = chatGPTScreenSession, name == "look" || navigation != nil {
+            glance = VoiceScreenShare.shared.activeGlance(for: call)
+        }
+        #endif
+        var result = await VoiceGlance.$current.withValue(glance) {
+            await VoiceGlance.$navigation.withValue(navigation != nil) {
+                await runPhoneToolResult(name, arguments: arguments, cancellation: operation)
+            }
+        }
+        glance?.revoke()
         let stale = await reobserveFreshScreenIfStale(&result, cancellation: operation) {
-            number == self.session && !operation.isCancelled
+            navigation == nil && number == self.session && !operation.isCancelled
         }
         if operation.isCancelled {
             result = VoicePhoneResult(text: "Step interrupted. Verify the screen before retrying.", failed: true, screen: nil)

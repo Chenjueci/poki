@@ -499,6 +499,7 @@ final class AppModel {
                                return (result.text, result.failed, result.screen)
                            },
                            phoneToolResult: runVoicePhoneTool,
+                           prepareGlance: { glance in await core.prepareVoiceGlance(glance) },
                            holdMicrophone: { [background] on in on ? background.pauseAudio() : background.resumeAudio() },
                            codex: subscriptionBridge,
                            storage: resolvedStorage)
