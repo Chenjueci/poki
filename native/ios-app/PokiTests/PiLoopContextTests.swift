@@ -7,6 +7,23 @@ import XCTest
 
 @MainActor
 final class PiLoopContextTests: XCTestCase {
+    func testLongTaskStopsAcrossThreeRepeatingScreens() async throws {
+        let server = try FakeCompletions(replies: (0..<15).map { _ in
+            FakeCompletions.tool("look", [:])
+        } + [FakeCompletions.text("Finished.")])
+        let tool = ToolSpec(name: "look", description: "Read a page.", schema: ["type": "object"])
+        var reads = 0
+        let loop = PiLoop(provider: .custom, model: fixtureModel(on: server), tools: [tool], sessionId: "cycle") { _ in
+            let page = "Page \(reads % 3)"
+            reads += 1
+            return PokiCore.ToolAnswer(text: page, jpeg: nil, isError: false, screen: page)
+        }
+        let outcome = await loop.run("Read pages", instructions: "Check progress.", maxTurns: LongTask.extended) { _ in }
+        XCTAssertEqual(outcome, .stuck)
+        XCTAssertEqual(reads, 12)
+        XCTAssertTrue(server.requests.contains { String(describing: $0).contains("Repeated calls led") })
+    }
+
     func testLongTaskBoundsToolReplayAndKeepsRecentObservationsAndStablePrefixes() async throws {
         let steps = 128
         let server = try FakeCompletions(replies: (1...steps).map {

@@ -398,7 +398,8 @@ final class ChatModel {
     /// A ceiling for a runaway model's quota use. On an unchanged screen, PiLoop stops after
     /// `stallSteps` identical calls or `stallPairs` repetitions of a call pair. Waiting for the owner
     /// or runner startup resets that history, but does not remove this ceiling.
-    static let maxTurns = 500
+    static let maxTurns = LongTask.normal
+    private var turnLimit = LongTask.normal
 
     init(app: AppModel, kind: SavedSession.Kind = .poki, requester: String? = nil, sessionID: String? = nil,
          store: SessionStore? = nil, localization: AppLocalization = .shared) {
@@ -842,6 +843,7 @@ final class ChatModel {
             Task { if let name = await SessionNamer.name(for: message, provider: provider, model: piModel, sessionID: id) { store.setAutoName(id, name) } }
         }
         planID = nil; noteID = nil; cardID = nil; modelPlan = nil
+        turnLimit = LongTask.limit(for: text, personal: kind == .poki)
         taskRequestID = you.id
         taskApp = nil
         taskApps = TaskApps(); taskRequest = linkedTask ?? text; toolRoute = nil
@@ -851,7 +853,7 @@ final class ChatModel {
         let images = lastImages
         let namedApps = chooseWorkspace && kind == .poki && app.canPlanSplitView
             ? AppIconStore.bundleIDs(namedIn: text) : []
-        if !inSplitView, namedApps.count < 2, Self.direct, provider == .anthropic || provider == .openai, let key {
+        if turnLimit == Self.maxTurns, !inSplitView, namedApps.count < 2, Self.direct, provider == .anthropic || provider == .openai, let key {
             let context = Harness.taskInstructions(for: taskRequest,
                                                    asking: taskAsks,
                                                    includeMemoryAttribution: !SkillStore.shared.notes.isEmpty,
@@ -1006,9 +1008,10 @@ final class ChatModel {
                 await self?.app.clearConnectorStep(connector: connector, summary: summary, always: always) ?? false
             }
             let instructions = [context.text, restoredContext, prepared.continuation,
+                                turnLimit == LongTask.extended ? LongTask.instructions : nil,
                                 Harness.connectorInstructions(loop.connectorTools.isEmpty ? [] : MCPConnectors.shared.connected.map(\.name))].compactMap { $0 }.joined(separator: "\n\n")
             let outcome = await loop.run(prepared.message.isEmpty ? Self.picturesOnly : prepared.message,
-                                         images: prepared.images, instructions: instructions, maxTurns: Self.maxTurns,
+                                         images: prepared.images, instructions: instructions, maxTurns: turnLimit,
                                          includeMemoryAttribution: includeMemoryAttribution,
                                          includeCountedScroll: includeCountedScroll,
                                          includeCountedScrollReply: includeCountedScrollReply,
@@ -1393,7 +1396,7 @@ final class ChatModel {
                 reply = Self.manualUnlockMessage
                 add(.poki(Self.manualUnlockMessage))
             case .overTurns:
-                reply = AppLocalization.text(LocalizedStringResource("I stopped after \(Self.maxTurns) steps. Tell me how to go on."))
+                reply = AppLocalization.text(LocalizedStringResource("I stopped after \(turnLimit) steps. Tell me how to go on."))
                 add(.poki(reply ?? ""))
             case .stuck:
                 reply = stuckWords()
@@ -1427,7 +1430,7 @@ final class ChatModel {
         case .waitingForReply: return nil
         case .stopped, .authorizationDeclined: reason = AppLocalization.text(LocalizedStringResource("The task was stopped."))
         case .manualUnlockRequired: reason = Self.manualUnlockMessage
-        case .overTurns: reason = AppLocalization.text(LocalizedStringResource("I stopped after \(Self.maxTurns) steps."))
+        case .overTurns: reason = AppLocalization.text(LocalizedStringResource("I stopped after \(turnLimit) steps."))
         case .stuck: reason = stuckWords()
         case .failed(let words): reason = words
         }
@@ -1508,7 +1511,7 @@ final class ChatModel {
     private func run(_ client: ModelClient, instructions: String, delivered youID: UUID, token: Int) async -> Bool {
         // Stop has moved the token on (and said Stopped): this task writes nothing more.
         var stopped: Bool { runToken != token || Task.isCancelled }
-        for _ in 0..<Self.maxTurns {
+        for _ in 0..<turnLimit {
             let turn: ModelTurn
             let declared = Harness.toolSpecs(inSplitView: false,
                                              includeScreenHistory: HistoryCapture.agentQueryAllowed,
@@ -1582,7 +1585,7 @@ final class ChatModel {
             }
         }
         let counted = finishMessageScroll(.overTurns)
-        add(.poki(counted ?? AppLocalization.text(LocalizedStringResource("I stopped after \(Self.maxTurns) steps. Tell me how to go on."))))
+        add(.poki(counted ?? AppLocalization.text(LocalizedStringResource("I stopped after \(turnLimit) steps. Tell me how to go on."))))
         return false
     }
 

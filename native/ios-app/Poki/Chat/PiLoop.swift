@@ -31,8 +31,8 @@ final class PiLoop {
     }
 
     /// This many steps in a row with the same call and the same screen end the task as stuck.
-    nonisolated static let stallSteps = 6
-    nonisolated static let stallPairs = 4
+    nonisolated static let stallSteps = StallWatch.singleLimit
+    nonisolated static let stallPairs = StallWatch.pairLimit
 
     let provider: ModelProvider
     let model: Model
@@ -349,6 +349,7 @@ final class PiLoop {
                 trace?.record("action_end", "\(action) ok=\(!answer.isError)")
                 // The call and what it left on the screen, so a task that keeps working is told from a
                 // loop: the arguments have sorted keys, and the screen has no clock or read time in it.
+                var redirect = false
                 if spec.name == Harness.countedScrollReplyTool, !answer.isError {
                     gate.end(.waitingForReply)
                 } else if answer.automationAuthorizationDeclined {
@@ -357,8 +358,13 @@ final class PiLoop {
                     gate.end(.manualUnlockRequired)
                 } else if spec.name == Harness.askUser.name || answer.waitingForOwner {
                     stall.reset()
-                } else if stall.record(call: "\(spec.name)\n\(arguments)", screen: answer.screen ?? answer.text) {
-                    gate.end(.stuck)
+                } else {
+                    switch stall.record(call: "\(spec.name)\n\(arguments)", screen: answer.screen ?? answer.text,
+                                        navigation: ["look", "do"].contains(spec.name) && answer.screen != nil) {
+                    case .stop: gate.end(.stuck)
+                    case .redirect: redirect = true
+                    case .proceed: break
+                    }
                 }
                 if let evaluator = terminalBox.currentEvaluator, !gate.stopped {
                     let executedCall = ToolCall(id: id, name: spec.name, arguments: arguments)
@@ -369,7 +375,8 @@ final class PiLoop {
                         terminalBox.clearSummary()
                     }
                 }
-                return Self.result(answer)
+                let reminder = gate.stopped ? nil : stall.takeReminder()
+                return Self.result(answer, guidance: redirect ? LongTask.warning : reminder)
             }
             if spec.name == "finish_task" {
                 return .finish(FinishToolCache(execute: execute))
@@ -535,7 +542,7 @@ final class PiLoop {
              terminalSummaryForTool: (@MainActor (ToolCall, PokiCore.ToolAnswer) -> String?)? = nil,
              onText: @escaping @MainActor (String) -> Void) async -> Outcome {
         gate.reset()
-        stall.reset()
+        stall.reset(extended: maxTurns == LongTask.extended)
         terminalBox.reset(evaluator: terminalSummaryForTool)
         defer { terminalBox.reset(evaluator: nil) }
         toolPolicy.set(includeMemoryAttribution: includeMemoryAttribution,
@@ -555,11 +562,14 @@ final class PiLoop {
         let failure = Box()
         let agent = self.agent
         let gate = self.gate
+        let watch = self.stall
         let unsubscribe = agent.subscribe { event, _ in
             switch event {
             case .turnStart:
                 timing?.beginTurn()
-                if turns.increment() > maxTurns { gate.end(.overTurns) }
+                let turn = turns.increment()
+                watch.beginTurn(turn)
+                if turn > maxTurns { gate.end(.overTurns) }
                 if gate.stopped { agent.abort() }
             case .messageUpdate(_, let event):
                 switch event {
@@ -674,8 +684,8 @@ final class PiLoop {
         }
     }
 
-    private nonisolated static func result(_ answer: PokiCore.ToolAnswer) -> AgentToolResult {
-        var content: [ContentBlock] = [.text(TextContent(text: answer.text))]
+    private nonisolated static func result(_ answer: PokiCore.ToolAnswer, guidance: String? = nil) -> AgentToolResult {
+        var content: [ContentBlock] = [.text(TextContent(text: answer.text + (guidance.map { "\n\n" + $0 } ?? "")))]
         if let jpeg = answer.jpeg { content.append(.image(ImageContent(data: jpeg.base64EncodedString(), mimeType: "image/jpeg"))) }
         return AgentToolResult(content: content, isError: answer.isError)
     }
@@ -755,26 +765,6 @@ private final class StopGate: @unchecked Sendable {
     func end(_ ending: Ending) { lock.withLock { if first == nil || ending == .stopped { first = ending } } }
     var stopped: Bool { lock.withLock { first != nil } }
     var ending: Ending? { lock.withLock { first } }
-}
-
-private final class StallWatch: @unchecked Sendable {
-    private let lock = NSLock()
-    private var steps: [(call: String, screen: String)] = []
-    func reset() { lock.withLock { steps.removeAll() } }
-    func record(call: String, screen: String) -> Bool {
-        lock.withLock {
-            steps.append((call, screen))
-            let pairSteps = PiLoop.stallPairs * 2
-            let capacity = max(PiLoop.stallSteps, pairSteps)
-            if steps.count > capacity { steps.removeFirst(steps.count - capacity) }
-            let repeated = steps.suffix(PiLoop.stallSteps)
-            if repeated.count == PiLoop.stallSteps,
-               repeated.allSatisfy({ $0.call == call && $0.screen == screen }) { return true }
-            let alternating = steps.suffix(pairSteps)
-            return alternating.count == pairSteps && alternating.allSatisfy { $0.screen == screen }
-                && zip(alternating.dropFirst(2), alternating).allSatisfy { $0.0.call == $0.1.call }
-        }
-    }
 }
 
 private final class Counter: @unchecked Sendable {
