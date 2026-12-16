@@ -103,7 +103,12 @@ final class RelayClient: @unchecked Sendable {
     var silentLimit = 60.0
     var maxBackoff = 30.0
 
-    private let state = LockedBox<(running: Bool, socket: WebSocketConnection?, lastHeard: Double, describe: String, maxBody: Int, requestTimeout: Double?, inflight: [String: Task<Void, Never>])>((false, nil, 0, "not started", 4 << 20, nil, [:]))
+    private struct Pending {
+        let token: UUID
+        let task: Task<Void, Never>
+    }
+
+    private let state = LockedBox<(running: Bool, session: UUID?, socket: WebSocketConnection?, lastHeard: Double, describe: String, maxBody: Int, requestTimeout: Double?, inflight: [String: Pending])>((false, nil, nil, 0, "not started", 4 << 20, nil, [:]))
     private var loop: Task<Void, Never>?
 
     init(baseURL: URL, host: CoreHost, factory: WebSocketFactory, handler: @escaping @Sendable (RelayRequest) async -> RelayResponse, emit: @escaping @Sendable (RelayState) -> Void) {
@@ -150,7 +155,8 @@ final class RelayClient: @unchecked Sendable {
     func stop() {
         let (socket, inflight) = state.update { s -> (WebSocketConnection?, [Task<Void, Never>]) in
             s.running = false
-            let r = (s.socket, Array(s.inflight.values))
+            s.session = nil
+            let r = (s.socket, s.inflight.values.map(\.task))
             s.socket = nil
             s.inflight = [:]
             return r
@@ -179,13 +185,16 @@ final class RelayClient: @unchecked Sendable {
         let label = base32(key.publicKey)
         let url = URL(string: "\(baseURL.absoluteString)/\(label)/connect")!
         let socket = try await withDeadline(15, "connecting to the relay") { [factory] in try await factory.connect(to: url) }
-        state.update { $0.socket = socket; $0.lastHeard = now() }
+        let sessionID = UUID()
+        state.update { $0.session = sessionID; $0.socket = socket; $0.lastHeard = now() }
         defer {
             // The calls in flight go on to their end: what they did on the phone is reported through
             // `undelivered` with the next call, instead of being cut short with the connection.
             state.update { s in
+                guard s.session == sessionID else { return }
+                s.session = nil
                 s.inflight = [:]
-                if s.socket as AnyObject === socket as AnyObject { s.socket = nil }
+                s.socket = nil
             }
             socket.close(code: 1000, reason: "")
         }
@@ -233,15 +242,28 @@ final class RelayClient: @unchecked Sendable {
                 headers[PokiCore.connectorHeader] = frame["s"]?.string
                 let answerBy = state.value.requestTimeout.map { now() + $0 }
                 let request = RelayRequest(id: id, method: frame["method"]?.string ?? "POST", headers: headers, body: frame["body"]?.string ?? "", answerBy: answerBy)
-                let task = Task { [weak self] in
-                    guard let self else { return }
-                    let response = await self.handler(request)
-                    let stillWanted = self.state.update { $0.inflight.removeValue(forKey: id) != nil }
-                    guard !Task.isCancelled else { return }
-                    guard stillWanted else { self.undelivered?(request, response); return }
-                    try? await socket.send(self.frame(for: response).serialized())
+                // Publish the task under the same lock its completion uses. Even an
+                // immediate handler must see its own entry, never one from a reconnect.
+                let token = UUID()
+                state.update { live in
+                    guard live.running, live.session == sessionID, live.inflight[id] == nil else { return }
+                    let task = Task { [weak self] in
+                        guard let self, !Task.isCancelled else { return }
+                        let response = await self.handler(request)
+                        let (wanted, dropped) = self.state.update { current -> (Bool, Bool) in
+                            guard current.inflight[id]?.token == token else {
+                                return (false, current.running && current.session != sessionID)
+                            }
+                            current.inflight[id] = nil
+                            return (true, false)
+                        }
+                        guard !Task.isCancelled else { return }
+                        if dropped { self.undelivered?(request, response) }
+                        guard wanted else { return }
+                        try? await socket.send(self.frame(for: response).serialized())
+                    }
+                    live.inflight[id] = Pending(token: token, task: task)
                 }
-                state.update { $0.inflight[id] = task }
             case "consent":
                 // A sign-in from a client outside the relay's known list waits for the owner's OK.
                 guard let id = frame["id"]?.string else { continue }
@@ -252,7 +274,9 @@ final class RelayClient: @unchecked Sendable {
                     try? await socket.send((["t": "consent_res", "id": .string(id), "ok": .bool(ok)] as JSON).serialized())
                 }
             case "cancel":
-                if let id = frame["id"]?.string { state.update { $0.inflight.removeValue(forKey: id) }?.cancel() }
+                if let id = frame["id"]?.string {
+                    state.update { $0.session == sessionID ? $0.inflight.removeValue(forKey: id) : nil }?.task.cancel()
+                }
             case "ready":
                 state.update {
                     $0.maxBody = frame["max_body"]?.int ?? $0.maxBody

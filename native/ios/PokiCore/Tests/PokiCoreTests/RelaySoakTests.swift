@@ -19,6 +19,53 @@ final class RelaySoakTests: XCTestCase {
         }
     }
 
+    func testReusedIDAfterReconnectIsIndependentAndDuplicateDoesNotRunTwice() async throws {
+        let host = FakeHost(), sockets = FakeSockets()
+        let entered = LockedBox<[String]>([])
+        let releaseOld = LockedBox(false), releaseNew = LockedBox(false)
+        let late = LockedBox<[String]>([])
+        let client = RelayClient(baseURL: URL(string: "https://relay.example.com")!, host: host, factory: sockets,
+                                 handler: { request in
+            entered.update { $0.append(request.body) }
+            if request.id == "same" {
+                let gate = request.body == "old" ? releaseOld : releaseNew
+                while !gate.value && !Task.isCancelled { await sleep(seconds: 0.005) }
+            }
+            return RelayResponse(id: request.id, status: 200, headers: [:], body: request.body)
+        }, emit: { _ in })
+        client.maxBackoff = 0.01
+        client.undelivered = { request, _ in late.update { $0.append(request.body) } }
+        client.start()
+        defer {
+            releaseOld.value = true
+            releaseNew.value = true
+            client.stop()
+            withExtendedLifetime(host) {}
+        }
+        guard await eventually(3, { sockets.sockets.value.count == 1 }),
+              let first = sockets.sockets.value.first, await handshake(first) else { return XCTFail("first socket") }
+        first.push((["t": "req", "id": "same", "body": "old"] as JSON).serialized())
+        guard await eventually(3, { entered.value == ["old"] }) else { return XCTFail("first request") }
+        first.close(code: 1006, reason: "lost")
+        guard await eventually(3, { sockets.sockets.value.count == 2 }),
+              let second = sockets.sockets.value.last, await handshake(second) else { return XCTFail("reconnect") }
+        for _ in 0..<2 {
+            second.push((["t": "req", "id": "same", "body": "new"] as JSON).serialized())
+        }
+        second.push((["t": "req", "id": "probe", "body": "probe"] as JSON).serialized())
+        guard await eventually(3, { entered.value.contains("new") && self.answers(second) == ["probe"] }) else {
+            return XCTFail("new connection did not accept requests")
+        }
+        releaseOld.value = true
+        guard await eventually(3, { late.value == ["old"] }) else { return XCTFail("lost old receipt") }
+        releaseNew.value = true
+        let answered = await eventually(3) { self.answers(second) == ["probe", "same"] }
+        XCTAssertTrue(answered)
+        XCTAssertEqual(entered.value.filter { $0 == "new" }.count, 1)
+        XCTAssertTrue(answers(first).isEmpty)
+        XCTAssertEqual(late.value, ["old"])
+    }
+
     func testAnswersStayOnTheirConnectionOnceAndNeverAfterACancel() async throws {
         let wda = FakeWDA()
         // A slow runner, so requests overlap, cancels land while work runs, and drops cut some off.
