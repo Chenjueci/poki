@@ -2127,7 +2127,15 @@ final class Computer: @unchecked Sendable {
                     beforeChanged = nil
                     knownScreen = nil
                 }
-                did.append("\(action.serialized()) (\(delivery.rawValue), \(Int(((now() - began) * 1000).rounded())) ms)")
+                // The failure already names the stopped step and the range sent.
+                // Avoid echoing the full path, including input that never ran.
+                let failedAction: String
+                if let steps = action["path"]?["steps"]?.array {
+                    failedAction = "path (\(steps.count) steps)"
+                } else {
+                    failedAction = action.serialized()
+                }
+                did.append("\(failedAction) (\(delivery.rawValue), \(Int(((now() - began) * 1000).rounded())) ms)")
                 // Nothing after a failed action is sent.
                 let refusedLaunch = action["launch"] != nil && delivery == .notSent
                 let isReplay = action["path"] != nil || action["run"] != nil

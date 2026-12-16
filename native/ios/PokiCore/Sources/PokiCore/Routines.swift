@@ -2249,7 +2249,10 @@ extension Computer {
                 lastAll = tree.elements
                 lastForeground = tree.foreground
                 lastTreeAt = tAt
+                let previousTree = latestTree
+                let previousOCR = latestOCR
                 latestTree = (tree.elements, tree.foreground, tAt)
+                latestOCR = nil
                 let texts = listable(tree.elements, screen)
                 missing = skill.expect.filter { want in !texts.contains { $0.text.localizedCaseInsensitiveContains(want) } }
                 let needsUnlabeledDisplayOCR = skill.read.contains { $0.caseInsensitiveCompare("display") == .orderedSame }
@@ -2259,6 +2262,14 @@ extension Computer {
                     if let shot = try? await runner.captureScreen(timeout: min(1.5, max(0.3, until - now() - 0.3))), shot.companion == nil {
                         latestOCR = shot
                     }
+                }
+                // Two identical samples of an unreadable keypad display are enough.
+                // Preserve explicit waits, other fields and outstanding expectations.
+                if lastStepWasKeypadTap, skill.readWaitMs == nil, missing.isEmpty,
+                   missingRead.count == 1, missingRead[0].caseInsensitiveCompare("display") == .orderedSame,
+                   let shot = latestOCR, !shot.data.isEmpty, previousOCR?.data == shot.data,
+                   previousTree?.foreground == tree.foreground, previousTree?.elements == tree.elements {
+                    break
                 }
                 captured = []
                 missingRead = []
