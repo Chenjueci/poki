@@ -2,8 +2,14 @@ import XCTest
 @testable import SatoCore
 
 final class VoiceFusionTests: XCTestCase {
-    private func fixture(calculator: Bool = false) async -> (SatoCore, FakeWDA) {
-        let (core, wda, _) = makeCore { $0.supportsVoiceKeypadBatch = true }
+    private func fixture(calculator: Bool = false, verificationTime: Double? = nil) async -> (SatoCore, FakeWDA) {
+        let (core, wda, _) = makeCore { config in
+            config.supportsVoiceKeypadBatch = true
+            if let verificationTime {
+                let time = LockedBox(0.0)
+                config.keypadClock = { time.update { $0 += verificationTime; return $0 } }
+            }
+        }
         wda.set("GET /wda/locked") { _ in (200, ["value": false]) }
         if calculator {
             wda.set("GET /wda/activeAppInfo") { _ in (200, ["value": ["bundleId": "com.apple.calculator"]]) }
@@ -92,7 +98,10 @@ final class VoiceFusionTests: XCTestCase {
 
     func testFastCalculatorUsesIndividualKeysAndStopsOnNewAlert() async throws {
         for alert in [false, true] {
-            let (core, wda) = await fixture(calculator: true)
+            // A busy CI machine must not accidentally exercise the slow grouped
+            // path. Deliberately make the wall time exceed that decision boundary.
+            let (core, wda) = await fixture(calculator: true, verificationTime: 0.008)
+            wda.delay("GET /source", 0.04)
             let ref = try XCTUnwrap(core.computer.refs.first { $0.value.label == "1" }?.key)
             let count = LockedBox(0)
             wda.set("POST /wda/tap") { [weak wda] _ in

@@ -69,6 +69,10 @@ public struct CoreConfig: Sendable {
     public var appNames: @Sendable () -> Bool = { true }
     /// Only the in-process iPhone driver interprets per-path offsets independently.
     public var supportsVoiceKeypadBatch = false
+
+    // Measures only the cost used to choose between individual and grouped
+    // keys. Input deadlines and cancellation always use the system clock.
+    var keypadClock: @Sendable () -> Double = { now() }
     /// After a launch, a swipe, a pinch or a hardware button, the screen is read as soon as it has
     /// changed and holds still, in place of the whole fixed pause. Read at each call. On unless the
     /// host turns it off (the app's Testing Options).

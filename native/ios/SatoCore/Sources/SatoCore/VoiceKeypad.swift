@@ -48,7 +48,7 @@ extension Computer {
             labels.append("tap \(ref) \"\(label)\" (sent, grouped)")
         }
         let state = host.currentRunner
-        let verificationStart = now()
+        let verificationStart = config.keypadClock()
         guard availableToVoice(), until - now() > 2, await followUnlocked(),
               let fresh = try? await runner.tree(timeout: 0.55, format: config.treeFormat, countsAsMiss: false, appAfterSource: true),
               fresh.foreground.satoPane == nil, fresh.foreground.bundleID == "com.apple.calculator",
@@ -60,7 +60,7 @@ extension Computer {
         // Choose once, before sending any touch. Per-key input requires
         // pressNow to check each intervening screen.
         if config.rules.enabled,
-           Self.prefersIndividualKeys(verificationTime: now() - verificationStart, count: actions.count) {
+           Self.prefersIndividualKeys(verificationTime: config.keypadClock() - verificationStart, count: actions.count) {
             return VoiceKeypadResult(sent: [], error: nil, individual: true)
         }
         do {
