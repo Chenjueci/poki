@@ -981,7 +981,11 @@ final class VoiceModel {
     private var activeCodexPartialItemID: String?
     private var nextCodexPartialNumber = 0
     private var fastTurn = VoiceFastTurn()
-    private var contactLookup: WeChatLookup?
+    private var taskContacts = VoiceTaskContacts()
+    private var contactLookup: WeChatLookup? {
+        get { taskContacts.current }
+        set { taskContacts.current = newValue }
+    }
     var contactStage: WeChatLookup.Stage? { contactLookup?.stage }
     private let prepareGlance: @MainActor (VoiceGlance) async -> Void
     private var navigationTask: Task<Void, Never>?
@@ -1862,6 +1866,7 @@ final class VoiceModel {
     private func finishStop() {
         endSession()
         goalTracker.conversationStopped()
+        taskContacts = VoiceTaskContacts()
         // A start still connecting sees this and stops where it is.
         session += 1
         phase = .off
@@ -1888,7 +1893,7 @@ final class VoiceModel {
         cancelNavigation()
         clearVoiceGlance()
         fastTurn = VoiceFastTurn()
-        contactLookup = nil
+        contactLookup?.invalidateAfterSwitch()
         if usesCodexLive {
             for operation in livePhoneOperations.values { operation.cancel() }
             codex.stop()
@@ -2646,7 +2651,8 @@ final class VoiceModel {
                     if phase == .speaking { markInterrupted() }
                     beginTurn(at: moment)
                     recordHeard(at: moment, transcript: text)
-                    recordCompleteUtterance(text, itemID: finishedItemID, delegationID: nil, source: defaultUtteranceSource, on: nil)
+                    recordCompleteUtterance(text, itemID: (params["itemId"] as? String) ?? finishedItemID,
+                                            delegationID: nil, source: defaultUtteranceSource, on: nil)
                     restoreAudio(on: link)
                     lines.append(VoiceLine(role: .you, text: text))
                     if let (command, id) = local {
@@ -4683,12 +4689,20 @@ final class VoiceModel {
         if let reason = contactLookup?.refusal(tool: name, arguments: arguments) {
             return VoicePhoneResult(text: reason, failed: true, screen: nil)
         }
+        let switchNote = name == "look" || name == "read_screen" ? goalTracker.switchReadNote : nil
         let lookupID = contactLookup?.id
         var answer: VoicePhoneResult
         if let phoneToolResult {
             answer = await phoneToolResult(name, arguments, cancellation)
         } else {
             answer = VoicePhoneResult(await phoneTool(name, arguments, cancellation))
+        }
+        if let switchNote, cancellation?.isCancelled != true {
+            if answer.screenshotIsStale || answer.waitingForOwner || Self.isStaleFromTimestamps(answer) {
+                answer = VoicePhoneResult(text: "Screen is unavailable after a task switch. Call look again.", failed: true, screen: nil)
+            } else {
+                answer.text = switchNote + "\n" + answer.text
+            }
         }
         if let lookupID, lookupID == contactLookup?.id, cancellation?.isCancelled != true {
             let unusable = answer.failed || answer.screenshotIsStale || answer.waitingForOwner
@@ -5425,12 +5439,17 @@ final class VoiceModel {
             source: source,
             at: time.now()
         )
-        if source == .ownerMicrophone {
-            if record.relation == .stop {
-                contactLookup = nil
-            } else if record.relation != .chitchat, record.relation != .continueTask,
-                      contactLookup?.supplement(trimmed) != true {
-                contactLookup = WeChatLookup(trimmed, defaults: storage.defaults)
+        taskContacts.apply(record, defaults: storage.defaults)
+        if let change = record.taskChange {
+            clearVoiceGlance()
+            if case .refused = change {
+                trace("task switch declined")
+            } else {
+                cancelNavigation()
+                if usesCodexLive { (codex as? CodexVoice)?.interruptTask() }
+                if usesLocalDelegation { cancelLocalDelegation(resetSession: true) }
+                for operation in livePhoneOperations.values { operation.cancel() }
+                trace("switched phone task, waiting for a new screen read")
             }
         }
         let goalLabel = record.goalID.map { "\($0) r\(record.revision ?? 1)" } ?? "none"

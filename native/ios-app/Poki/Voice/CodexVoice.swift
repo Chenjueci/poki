@@ -58,6 +58,7 @@ final class CodexVoice: SubscriptionVoice {
     @ObservationIgnored private var active: UUID?
     @ObservationIgnored private var toolStream = VoiceToolStream()
     func interruptTools() { toolStream.discardPending() }
+    func interruptTask() { toolStream.retireTask() }
 
     var screenSession: UUID? { active }
 

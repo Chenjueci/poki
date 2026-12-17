@@ -515,6 +515,21 @@ struct VoiceToolProposal: Equatable, Sendable {
         }
     }
 
+    /// A parsed launch can be nested in a path or share a dictionary with
+    /// other actions. On return to another app only allow a bare launch.
+    func isIsolatedLaunch(of app: String) -> Bool {
+        guard opensAppOnly == app,
+              let args = try? JSONSerialization.jsonObject(with: Data(rawArguments.utf8)) as? [String: Any] else { return false }
+        if toolName == "open_app" {
+            return args.count == 1 && (args["app"] is String || args["name"] is String)
+        }
+        guard toolName == "do", args.count == 1, let actions = args["actions"] as? [[String: Any]],
+              actions.count == 1, let action = actions.first, action.count == 1 else { return false }
+        if action["launch"] is String { return true }
+        guard let launch = action["launch"] as? [String: String] else { return false }
+        return launch.count == 1 && launch["bundle"] != nil
+    }
+
     var opensApp: String? {
         switch kind {
         case .openApp(let app, _):
@@ -955,6 +970,7 @@ struct VoiceUtteranceRecord: Equatable, Sendable {
     var replacementScope: VoiceReplacementScope = .none
     var needsFreshEvidence: Bool = false
     let receivedAt: Date
+    var taskChange: VoiceTaskChange? = nil
 }
 
 struct VoiceGoalStep: Equatable, Sendable {
@@ -984,6 +1000,8 @@ struct VoiceGoal: Equatable, Sendable {
     var targetApp: String? = nil
     var forbidsSend: Bool = false
     var needsFreshEvidence: Bool = false
+    var requiresFullRead: Bool = false
+    var returningToApp: String?
     var stopped: Bool = false
     var awaitingCompletion: Bool = false
     var hasMessagingIntent: Bool = false
@@ -1240,7 +1258,9 @@ enum VoiceTaskRelationClassifier {
                 )
             }
 
-            let hasContentRevision = containsAny(unquoted, reviseCues)
+            let correctingName = active.targetApp == "com.tencent.xin" &&
+                ["备注是", "微信备注是", "她的微信备注是", "他的微信备注是"].contains(where: unquoted.hasPrefix)
+            let hasContentRevision = correctingName || containsAny(unquoted, reviseCues)
                 || containsAny(unquoted, supplementCues)
                 || (mentionedApp != nil && mentionedApp == active.targetApp && containsAny(unquoted, dictationVerbs))
             if hasContentRevision || forbidsSendCue || allowsSendCue || (question && active.forbidsSend && clauses.contains(where: isAllowSendClause)) {
@@ -1505,6 +1525,9 @@ struct VoiceGoalTracker: Equatable, Sendable {
     private var nextUtteranceNumber = 1
     private(set) var activeGoal: VoiceGoal?
     private(set) var history: [VoiceGoal] = []
+    private(set) var parked: [VoiceGoalID] = []
+    private(set) var switchRefusal: String?
+    private var switchedItems = Set<String>()
     private(set) var utterances: [VoiceUtteranceRecord] = []
 
     private struct UtteranceBinding: Equatable, Sendable {
@@ -1618,6 +1641,22 @@ struct VoiceGoalTracker: Equatable, Sendable {
         }
         let utteranceID = itemID ?? delegationID ?? nextUtteranceID()
 
+        if source.authorizesDeviceWork {
+            if let itemID, switchedItems.contains(itemID) {
+                return VoiceUtteranceRecord(id: utteranceID, source: source, text: text, relation: .chitchat, receivedAt: date)
+            }
+            if let cue = VoiceTaskCue(text) {
+                if let itemID {
+                    switchedItems.insert(itemID)
+                    provisionalGoalByItem.removeValue(forKey: itemID)
+                }
+                let record = switchTask(cue, text: text, utteranceID: utteranceID, itemID: itemID,
+                                        delegationID: delegationID, source: source, at: date)
+                utterances.append(record)
+                return record
+            }
+        }
+
         if source.authorizesDeviceWork,
            let itemID, let provisionalID = provisionalGoalByItem.removeValue(forKey: itemID),
            var active = activeGoal, active.id == provisionalID {
@@ -1646,6 +1685,7 @@ struct VoiceGoalTracker: Equatable, Sendable {
         }
 
         let assessment = VoiceTaskRelationClassifier.classify(text: text, source: source, activeGoal: activeGoal)
+        if assessment.relation != .chitchat { switchRefusal = nil }
         let record: VoiceUtteranceRecord
 
         switch assessment.relation {
@@ -1661,6 +1701,7 @@ struct VoiceGoalTracker: Equatable, Sendable {
             )
 
         case .stop:
+            parked.removeAll()
             let hadActiveGoal = activeGoal != nil
             var stoppedGoal = activeGoal ?? makeProvisionalGoal(itemID: itemID, source: source)
             if !hadActiveGoal {
@@ -1707,6 +1748,9 @@ struct VoiceGoalTracker: Equatable, Sendable {
                 }
                 active.latestRelation = assessment.relation
                 active.replacementScope = assessment.replacementScope
+                if assessment.replacementScope == .wholeGoal {
+                    active.returningToApp = nil
+                }
                 active.forbidsSend = assessment.forbidsSend
                 active.needsFreshEvidence = active.needsFreshEvidence || assessment.needsFreshEvidence
                 active.awaitingCompletion = VoiceTaskRelationClassifier.isIncompleteUtterance(text)
@@ -1738,6 +1782,82 @@ struct VoiceGoalTracker: Equatable, Sendable {
 
         utterances.append(record)
         return record
+    }
+
+    /// Park by ID so late tool receipts update the same step ledger. Only a
+    /// deliberate return can revive a parked goal, always on a new revision.
+    private mutating func switchTask(
+        _ cue: VoiceTaskCue, text: String, utteranceID: String, itemID: String?,
+        delegationID: String?, source: VoiceUtteranceSource, at date: Date
+    ) -> VoiceUtteranceRecord {
+        func refuse(_ why: String) -> VoiceUtteranceRecord {
+            switchRefusal = why
+            return VoiceUtteranceRecord(id: utteranceID, source: source, text: text, relation: .chitchat,
+                                        receivedAt: date, taskChange: .refused(why))
+        }
+
+        switchRefusal = nil
+        guard !hasPendingOnDeviceApproval else {
+            return refuse("Finish the on-device approval before switching tasks. Do not send input.")
+        }
+        switch cue {
+        case .interrupt(let task):
+            let assessment = VoiceTaskRelationClassifier.classify(text: task, source: source, activeGoal: nil)
+            guard assessment.relation == .independentNewTask else {
+                return refuse("The new task is unclear. Ask the owner before acting.")
+            }
+            var saved: VoiceGoalID?
+            if let current = activeGoal, !current.stopped, !current.latestUtterance.isEmpty {
+                guard parked.count < 2 else {
+                    return refuse("Two tasks are already paused. Return to one before switching again.")
+                }
+                saved = current.id
+                parked.append(current.id)
+                retireCurrentTask()
+            }
+            var record = createNewGoal(utteranceID: utteranceID, text: task, source: source,
+                                       forbidsSend: assessment.forbidsSend, itemID: itemID,
+                                       delegationID: delegationID, at: date)
+            if let saved {
+                record.taskChange = .parked(saved)
+                record.needsFreshEvidence = true
+                activeGoal?.needsFreshEvidence = true
+                activeGoal?.requiresFullRead = true
+            }
+            return record
+        case .back:
+            guard let id = parked.last, let index = history.lastIndex(where: { $0.id == id }) else {
+                return refuse("No paused task is available. Ask the owner what to do next.")
+            }
+            parked.removeLast()
+            var goal = history.remove(at: index)
+            retireCurrentTask()
+            if let current = activeGoal { history.append(current) }
+            let previous = goal.revision
+            goal.baseRevision = previous
+            goal.revision += 1
+            goal.minimumAllowedRevision = goal.revision
+            goal.stopped = false
+            goal.latestRelation = .continueTask
+            goal.needsFreshEvidence = true
+            goal.requiresFullRead = true
+            goal.returningToApp = goal.targetApp
+            activeGoal = goal
+            bindGoal(goal, source: source, itemID: itemID, delegationID: delegationID)
+            return VoiceUtteranceRecord(id: utteranceID, source: source, text: text, relation: .continueTask,
+                                        goalID: goal.id, revision: goal.revision, baseRevision: previous,
+                                        needsFreshEvidence: true, receivedAt: date, taskChange: .restored)
+        }
+    }
+
+    private mutating func retireCurrentTask() {
+        guard var current = activeGoal else { return }
+        current.stopped = true
+        current.observedScreen = VoiceObservedScreen()
+        for i in current.steps.indices where current.steps[i].outcome == .running {
+            current.steps[i].outcome = current.steps[i].isReadOnly ? .blocked : .unknown
+        }
+        activeGoal = current
     }
 
     mutating func bindResponse(_ responseID: String, itemID: String?) {
@@ -1813,6 +1933,24 @@ struct VoiceGoalTracker: Equatable, Sendable {
             targetGoal = makeProvisionalGoal(itemID: proposal.speechItemID, source: proposal.source)
         }
 
+        if let switchRefusal, !proposal.isControlCancel {
+            return .deny(reason: switchRefusal, code: .forbiddenByConstraint, goalID: targetGoal.id, revision: targetGoal.revision)
+        }
+        let obsolete = (proposal.goalRevision ?? targetGoal.revision) < targetGoal.minimumAllowedRevision
+        if !proposal.isControlCancel && (targetGoal.stopped || obsolete) {
+            return .deny(reason: "Task changed. Discard this old tool request.", code: targetGoal.stopped ? .goalStopped : .staleRevision,
+                         goalID: targetGoal.id, revision: targetGoal.revision)
+        }
+        if targetGoal.requiresFullRead, !proposal.isReadOnly, !proposal.isControlCancel {
+            let summary = formatGoalNote(prefix: "Active task", goal: targetGoal)
+            return .deny(reason: summary, code: .needsFreshEvidence, goalID: targetGoal.id, revision: targetGoal.revision)
+        }
+        if let app = targetGoal.returningToApp, !proposal.isReadOnly, !proposal.isControlCancel {
+            if !proposal.isIsolatedLaunch(of: app) {
+                return .deny(reason: "Wrong foreground app. Open only \(app), then call look before input.",
+                             code: .needsFreshEvidence, goalID: targetGoal.id, revision: targetGoal.revision)
+            }
+        }
         let partial: VoicePartialUtterance? = if proposal.awaitingUtteranceTranscript {
             if let item = proposal.speechItemID {
                 partialUtterances[item]
@@ -1856,6 +1994,11 @@ struct VoiceGoalTracker: Equatable, Sendable {
             if goal.targetApp == nil, let opened = proposal.opensApp {
                 goal.targetApp = opened
             }
+            if goal.returningToApp != nil && !proposal.isReadOnly {
+                goal.requiresFullRead = true
+                goal.needsFreshEvidence = true
+                goal.observedScreen = VoiceObservedScreen()
+            }
             goal.steps.append(step)
         }
         goalIDByCall[proposal.callID] = goalID
@@ -1869,8 +2012,25 @@ struct VoiceGoalTracker: Equatable, Sendable {
         let update = VoiceObservedScreen.parseUpdate(output)
         mutateGoal(id: goalID) { goal in
             guard let index = goal.steps.firstIndex(where: { $0.callID == callID }) else { return }
+            // A cancelled mutation might have reached the phone. An old read
+            // or a cancellation acknowledgement cannot prove what happened.
+            if goal.steps[index].outcome != .running { return }
             goal.steps[index].outcome = outcome
-            if let update { goal.observedScreen.apply(update) }
+            guard !goal.stopped, goal.steps[index].revision >= goal.minimumAllowedRevision else { return }
+            if goal.requiresFullRead {
+                guard outcome == .succeeded, goal.steps[index].isReadOnly,
+                      let update, update.hasUsableEvidence, !update.isDelta, update.app != nil,
+                      !update.elements.isEmpty || VoiceAppIdentity.isPoki(update.app),
+                      ["look", "read_screen"].contains(goal.steps[index].toolName) else { return }
+                goal.requiresFullRead = false
+            }
+            if let update {
+                goal.observedScreen.apply(update)
+                if outcome == .succeeded, goal.steps[index].isReadOnly, update.hasUsableEvidence,
+                   !update.isDelta, !update.elements.isEmpty, update.app == goal.returningToApp {
+                    goal.returningToApp = nil
+                }
+            }
             if outcome == .unknown {
                 goal.needsFreshEvidence = true
             } else if outcome == .succeeded, goal.steps[index].isReadOnly,
@@ -1892,11 +2052,22 @@ struct VoiceGoalTracker: Equatable, Sendable {
     }
 
     mutating func markActiveGoalStopped() {
+        parked.removeAll()
+        switchRefusal = nil
         activeGoal?.stopped = true
         activeGoal?.latestRelation = .stop
     }
 
+    var switchReadNote: String? {
+        guard let goal = activeGoal, !goal.stopped, goal.requiresFullRead else { return nil }
+        return formatGoalNote(prefix: "Switched task", goal: goal)
+    }
+
     func revisionNote(for record: VoiceUtteranceRecord) -> String? {
+        if case .refused(let reason) = record.taskChange { return reason }
+        if record.taskChange != nil, let goal = activeGoal {
+            return formatGoalNote(prefix: "Switched task", goal: goal)
+        }
         guard record.relation == .supplementOrRevise || record.relation == .replace,
               let goalID = record.goalID, let goal = goal(for: goalID),
               goal.hasExecutedOrUnknownWork || goal.forbidsSend else { return nil }
@@ -1928,6 +2099,9 @@ struct VoiceGoalTracker: Equatable, Sendable {
 
     mutating func conversationStopped() {
         sessionEnded()
+        parked.removeAll()
+        switchedItems.removeAll()
+        switchRefusal = nil
         bindingByItem.removeAll()
         provisionalGoalByItem.removeAll()
         if let active = activeGoal, !active.hasRunningStep, !active.hasUnknownStep {
@@ -2027,8 +2201,18 @@ struct VoiceGoalTracker: Equatable, Sendable {
             "\(prefix) \(goal.id) r\(goal.revision) (\(goal.latestRelation.rawValue), scope=\(goal.replacementScope.rawValue))",
         ]
         if goal.forbidsSend { required.append("do not send") }
-        if goal.needsFreshEvidence { required.append("call look first") }
+        if goal.requiresFullRead {
+            required.append("call look first for a full current screen with app and numbered elements")
+        } else if goal.needsFreshEvidence {
+            required.append("call look first")
+        }
         if goal.hasActiveDraft && goal.replacementScope != .wholeGoal { required.append("edit existing draft (clear:true)") }
+        if goal.requiresFullRead, let app = goal.targetApp { required.append("target=\(app)") }
+        if goal.requiresFullRead, goal.latestUtterance != goal.originalUtterance,
+           goal.replacementScope != .wholeGoal, !goal.originalUtterance.isEmpty {
+            let original = goal.originalUtterance.split(whereSeparator: \.isNewline).joined(separator: " ")
+            required.append("original=\(VoiceModel.utf8Prefix(original, bytes: 90))")
+        }
         let suffix = ". Do not repeat succeeded or unknown steps."
         var base = required.joined(separator: "; ")
 
@@ -2039,7 +2223,7 @@ struct VoiceGoalTracker: Equatable, Sendable {
             let entry = "\(shortID):\(step.toolName):\(step.outcome.rawValue)"
             let trial = (([entry] + keptEntries)).joined(separator: ",")
             let projected = base + "; keep[\(trial)]" + suffix
-            if projected.utf8.count <= Self.noteByteLimit {
+            if projected.utf8.count <= Self.noteByteLimit - (goal.requiresFullRead ? 96 : 0) {
                 keptEntries.insert(entry, at: 0)
             }
         }
@@ -2051,7 +2235,8 @@ struct VoiceGoalTracker: Equatable, Sendable {
             let overhead = "; latest=\"\"".utf8.count + suffix.utf8.count
             let remaining = Self.noteByteLimit - base.utf8.count - overhead
             if remaining >= 12 {
-                let snippet = VoiceModel.utf8Prefix(goal.latestUtterance, bytes: remaining)
+                let latest = goal.latestUtterance.split(whereSeparator: \.isNewline).joined(separator: " ")
+                let snippet = VoiceModel.utf8Prefix(latest, bytes: remaining)
                 if !snippet.isEmpty { base += "; latest=\"\(snippet)\"" }
             }
         }

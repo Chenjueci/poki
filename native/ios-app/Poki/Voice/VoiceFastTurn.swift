@@ -150,10 +150,17 @@ final class VoiceToolStream {
         let id: Data
     }
     private var recent: [Request] = []
+    private var retiredTurns = Set<String>()
+
+    func retireTask() {
+        discardPending()
+        retiredTurns = Set(recent.compactMap(\.turn))
+    }
 
     /// RPC IDs are scoped to this call and turn. Keep a small replay window
     /// without retaining transcripts, actions, or their screen responses.
     func accept(id: Any, turn: String?) -> Bool {
+        if let turn, retiredTurns.contains(turn) { return false }
         guard id is String || id is NSNumber,
               let bytes = try? JSONSerialization.data(withJSONObject: [id]), bytes.count <= 1024 else { return false }
         let request = Request(turn: turn, id: bytes)

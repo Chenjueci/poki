@@ -187,6 +187,12 @@ struct WeChatLookup {
         value.trimmingCharacters(in: .whitespacesAndNewlines).precomposedStringWithCanonicalMapping == name.precomposedStringWithCanonicalMapping
     }
 
+    mutating func invalidateAfterSwitch() {
+        id = UUID()
+        selected = nil
+        clearScreen()
+    }
+
     private mutating func clearScreen() {
         screen = VoiceObservedScreen()
         observedAt = nil

@@ -11,6 +11,20 @@ struct VoiceLiveControls: View {
     var body: some View {
         let selected = share.owner == call
         VStack(alignment: .leading, spacing: 4) {
+            if !voice.goalTracker.parked.isEmpty {
+                Label {
+                    if voice.goalTracker.parked.count == 1 {
+                        Text("1 task paused. Say “back to the previous task”.")
+                    } else {
+                        Text("2 tasks paused. Say “back to the previous task”.")
+                    }
+                } icon: {
+                    Image(systemName: "square.stack")
+                }
+                .font(.footnote)
+                .foregroundStyle(.secondary)
+                .accessibilityIdentifier("composer.talk.parkedTasks")
+            }
             if let stage = voice.contactStage { ContactProgress(stage: stage) }
             ViewThatFits(in: .horizontal) {
                 HStack(spacing: 8) { actions(selected) }.fixedSize(horizontal: true, vertical: false)

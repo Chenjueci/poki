@@ -77,3 +77,14 @@ python3 native/ios-app/scripts/benchmark-earlybird.py /tmp/earlybird-model > ear
 ```
 
 Run PersonalCommandTests, VoiceFastTurnTests, VoiceScreenWindowTests, VoiceUtteranceGoalTests and VoiceModelTests in the iOS test host. Test with and without a saved remark, including duplicate names and a failed read before sending.
+
+## Interrupt a voice task and come back
+
+Poki remembers two interrupted tasks during the call. The [NaivePilot demo](https://x.com/naiveailab/status/2133075433205948916) illustrates two nested interruptions. This implementation uses Poki's own voice task tracker and phone tools. Returning to an earlier task requires an explicit owner request.
+
+1. Start a draft with “打开微信给老婆发消息说晚安，先别发送”.
+2. Say “插个队，打开计算器”, then “先帮我打开时钟”. On the iOS 27 ChatGPT call controls, the paused task count should reach two.
+3. Say “回到上一个任务” to return to Calculator. Repeat to return to the WeChat draft. “继续” stays on the current task. “别做了” drops the return list. Ending the call also clears the list.
+4. Check that pending approval blocks a switch and that a third interruption does not displace a paused task. The explicit English equivalents are “do this first, open Calculator” and “back to the previous task”.
+
+After a switch, the model must request a fresh screen. Verify the foreground app, read again after reopening the target, and recheck the WeChat title. The previous screen's numbered elements cannot authorize the next input. An in-flight write may already have reached the phone. An interrupted write stays uncertain and must not be replayed. Switching retains the original draft constraints and an explicit remark supplied for that task. Test with VoiceTaskSwitchTests and repeat on a phone with a test account before relying on the behavior.
