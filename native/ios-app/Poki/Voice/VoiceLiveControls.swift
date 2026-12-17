@@ -7,6 +7,7 @@ struct VoiceLiveControls: View {
     let call: UUID
     private let share = VoiceScreenShare.shared
     @State private var confirming = false
+    @State private var choosingLimit = false
 
     var body: some View {
         let selected = share.owner == call
@@ -30,6 +31,30 @@ struct VoiceLiveControls: View {
                 HStack(spacing: 8) { actions(selected) }.fixedSize(horizontal: true, vertical: false)
                 VStack(alignment: .leading, spacing: 4) { actions(selected) }
             }
+            Button {
+                choosingLimit = true
+            } label: {
+                Label {
+                    idleLabel(voice.backgroundWait)
+                } icon: {
+                    Image(systemName: "timer")
+                }
+            }
+            .buttonStyle(.borderless)
+            .font(.footnote)
+            .accessibilityIdentifier("composer.talk.backgroundWait")
+            .confirmationDialog("Background idle time", isPresented: $choosingLimit, titleVisibility: .visible) {
+                ForEach(VoiceIdlePolicy.Limit.allCases, id: \.rawValue) { limit in
+                    Button {
+                        voice.setBackgroundWait(limit, for: call)
+                    } label: {
+                        idleLabel(limit)
+                    }
+                }
+                Button("Cancel", role: .cancel) {}
+            } message: {
+                Text("For this call, the microphone and any active screen sharing can stay on during silence in the background. The next call resets to 1 minute.")
+            }
             if share.failed {
                 Text("Screen sharing unavailable. Voice is still on.")
                     .font(.footnote).foregroundStyle(.secondary)
@@ -43,6 +68,14 @@ struct VoiceLiveControls: View {
             }
         } message: {
             Text("Poki keeps up to six seconds of display images in memory, including notifications and other apps. When ChatGPT requests a previous view, it receives one earlier image with the current screen. Stop sharing clears the buffer. Ordinary phone tools can still read the current screen.")
+        }
+    }
+
+    @ViewBuilder private func idleLabel(_ limit: VoiceIdlePolicy.Limit) -> some View {
+        switch limit {
+        case .standard: Text("1 min idle in background")
+        case .fiveMinutes: Text("5 min idle in background")
+        case .fifteenMinutes: Text("15 min idle in background")
         }
     }
 

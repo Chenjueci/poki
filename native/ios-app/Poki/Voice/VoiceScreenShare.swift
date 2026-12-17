@@ -30,8 +30,14 @@ final class VoiceScreenShare: NSObject, SCStreamDelegate {
         preparing = nil
     }
 
+    func noteActivity(for call: UUID) {
+        guard owner == call, running, !HistoryCapture.shared.screenOff else { return }
+        output?.boost()
+    }
+
     func readAhead(for call: UUID, prepare: @escaping @MainActor (VoiceGlance) async -> Void) {
         guard owner == call, running, !HistoryCapture.shared.screenOff else { return }
+        noteActivity(for: call)
         discardGlance()
         let ticket = VoiceGlance()
         glance = ticket
@@ -83,6 +89,7 @@ final class VoiceScreenShare: NSObject, SCStreamDelegate {
                 return
             }
             running = true
+            sink.boost()
             cleanup = Task { [weak self] in
                 while !Task.isCancelled {
                     do { try await Task.sleep(for: .seconds(1)) } catch { return }
@@ -167,18 +174,33 @@ final class VoiceScreenShare: NSObject, SCStreamDelegate {
     private final class Output: NSObject, SCStreamOutput {
         let queue = DispatchQueue(label: "Poki.VoiceScreen", qos: .utility)
         private let context = CIContext(options: [.cacheIntermediates: false])
-        private var previous = -Double.infinity
+        private var sampler = VoiceFrameSampler()
+
+        func boost() {
+            let now = ProcessInfo.processInfo.systemUptime
+            queue.async { [weak self] in self?.sampler.boost(at: now) }
+        }
+
+        private var constrained: Bool {
+            let system = ProcessInfo.processInfo
+            if system.isLowPowerModeEnabled { return true }
+            switch system.thermalState {
+            case .nominal, .fair: return false
+            case .serious, .critical: return true
+            @unknown default: return true
+            }
+        }
 
         func stream(_ stream: SCStream, didOutputSampleBuffer sample: CMSampleBuffer, of type: SCStreamOutputType) {
             let time = ProcessInfo.processInfo.systemUptime
             // ScreenCaptureKit's minimumFrameInterval is unavailable on iPhone.
             // Drop excess samples before any pixel conversion or queue hopping.
-            guard type == .screen, time - previous >= 0.95, sample.isValid, CMSampleBufferDataIsReady(sample),
+            guard type == .screen, sampler.due(at: time, constrained: constrained), sample.isValid, CMSampleBufferDataIsReady(sample),
                   let attachments = CMSampleBufferGetSampleAttachmentsArray(sample, createIfNecessary: false)
                     as? [[SCStreamFrameInfo: Any]],
                   let status = attachments.first?[.status] as? Int, status == SCFrameStatus.complete.rawValue,
                   let buffer = sample.imageBuffer else { return }
-            previous = time
+            sampler.sampled(at: time)
             let image = CIImage(cvPixelBuffer: buffer)
             let size = max(image.extent.width, image.extent.height)
             guard size.isFinite, size > 0 else { return }

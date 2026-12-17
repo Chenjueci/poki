@@ -4,6 +4,15 @@ extension Computer {
     struct VoiceKeypadResult {
         let sent: [String]
         let error: String?
+        var individual = false
+    }
+
+    // Each extra grouped key costs a 50 ms gap. Individual taps can need
+    // two intermediate tree reads. Leave a margin for scheduling jitter.
+    static func prefersIndividualKeys(verificationTime: Double, count: Int) -> Bool {
+        guard (2...6).contains(count), verificationTime >= 0 else { return false }
+        let extraKeys = Double(count - 1)
+        return 2 * extraKeys * verificationTime < 0.05 * extraKeys + 0.015
     }
 
     /// nil means this is an ordinary batch. Once a calculator sequence has been
@@ -39,6 +48,7 @@ extension Computer {
             labels.append("tap \(ref) \"\(label)\" (sent, grouped)")
         }
         let state = host.currentRunner
+        let verificationStart = now()
         guard availableToVoice(), until - now() > 2, await followUnlocked(),
               let fresh = try? await runner.tree(timeout: 0.55, format: config.treeFormat, countsAsMiss: false, appAfterSource: true),
               fresh.foreground.pokiPane == nil, fresh.foreground.bundleID == "com.apple.calculator",
@@ -46,6 +56,12 @@ extension Computer {
               sensitiveSteps(actions).isEmpty, await followUnlocked(), host.currentRunner == state,
               until - now() > 0.9, !PhoneOperationCancellation.stopped else {
             return VoiceKeypadResult(sent: [], error: "not_sent: calculator keys could not be verified. Read again before continuing.")
+        }
+        // Choose once, before sending any touch. Per-key input requires
+        // pressNow to check each intervening screen.
+        if config.rules.enabled,
+           Self.prefersIndividualKeys(verificationTime: now() - verificationStart, count: actions.count) {
+            return VoiceKeypadResult(sent: [], error: nil, individual: true)
         }
         do {
             _ = try await runner.input("/actions", ["actions": .array(paths)], timeout: min(3, until - now()))

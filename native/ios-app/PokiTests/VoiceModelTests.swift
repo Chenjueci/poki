@@ -1879,6 +1879,23 @@ final class VoiceModelTests: XCTestCase {
         }
     }
 
+    func testBackgroundIdleExtensionAppliesOnlyToTheSelectedLiveCall() async throws {
+        try await withChatGPTSelected { storage in
+            let codex = FakeSubscriptionVoice()
+            let h = Harness(codex: codex, storage: storage)
+            defer { h.voice.stop(); h.enterForeground() }
+            await h.connect()
+            let call = UUID()
+            codex.screenSession = call
+            XCTAssertEqual(h.voice.chatGPTScreenSession, call)
+            h.voice.setBackgroundWait(.fiveMinutes, for: call)
+            h.enterBackground()
+            h.voice.setBackgroundWait(.fifteenMinutes, for: call)
+            await h.assertEndsInBackground(after: 300)
+            XCTAssertEqual(h.voice.backgroundWait, .standard)
+        }
+    }
+
     func testBackgroundEndsOnlyAfterSixtySecondsOfCompleteIdleAndSyncsOnAppTransitions() async {
         let h = Harness()
         defer { h.voice.stop(); h.enterForeground() }

@@ -61,7 +61,7 @@ def main():
             values = sorted(sample[field] for sample in samples)
             summary[field] = {"median_ms": statistics.median(values), "p95_ms": values[math.ceil(.95 * len(values)) - 1]}
     print(json.dumps({
-        "scope": "FakeWDA and fake input delivery. The 120 ms tree delay applies only to the two look cases. Prepared look excludes read-ahead. No audio, network or hardware timing.",
+        "scope": "FakeWDA and fake input delivery. Tree delay is 120 ms for the two look cases and 45 ms for the grouped keypad case. Prepared look excludes read-ahead. No audio, network or hardware timing.",
         "rounds": args.rounds, "errors": errors, "summary": summary, "samples_ms": samples,
     }, indent=2))
     return 1 if errors else 0

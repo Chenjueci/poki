@@ -31,6 +31,9 @@ enum PersonalCommands {
     /// These are instructions about an action, not permission to execute it.
     static func observationOnly(_ text: String) -> Bool {
         let key = request(text)
+        if let intent = VoiceBehaviorClassifier.spokenControl(key), intent == .pauseActions || intent == .cancelTask {
+            return true
+        }
         if ["只看不动", "只看屏幕", "不要操作", "别操作", "先别操作", "只读屏幕", "只告诉我", "教我怎么",
             "怎么打开", "如何打开", "怎样打开", "别打开", "不要打开", "不用打开", "先别打开",
             "别往", "不要往", "不要向", "别向", "不要回到", "不要点击", "别点击", "别点",

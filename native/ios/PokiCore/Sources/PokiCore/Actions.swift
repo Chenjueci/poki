@@ -641,8 +641,8 @@ extension Computer {
     /// The field the text goes to, from one tree read: the field under or around the tapped target,
     /// else the field holding `holding`, else the only field on screen. `keyboard`: the keyboard is
     /// up; `came`: the tree was read.
-    func fieldOnScreen(target: Element?, holding: String? = nil, timeout: Double, recordTree: Bool = false) async -> (field: Element?, keyboard: Bool, came: Bool) {
-        guard let seen = try? await runner.tree(timeout: timeout, format: config.treeFormat) else { return (nil, false, false) }
+    func fieldOnScreen(target: Element?, holding: String? = nil, timeout: Double, recordTree: Bool = false) async -> (field: Element?, keyboard: Bool, came: Bool, foreground: Foreground?) {
+        guard let seen = try? await runner.tree(timeout: timeout, format: config.treeFormat) else { return (nil, false, false, nil) }
         if recordTree { lastTypeTree = (seen.elements, seen.foreground, now()) }
         let all = seen.elements
         let keyboard = all.contains { $0.type == "Keyboard" }
@@ -653,7 +653,7 @@ extension Computer {
         }
         if field == nil, let holding, !holding.isEmpty { field = fields.first { ($0.value ?? "").contains(holding) } }
         if field == nil, fields.count == 1 { field = fields[0] }
-        return (field, keyboard, true)
+        return (field, keyboard, true, seen.foreground)
     }
 
     /// The return target from one tree. Without a button, back uses the left-edge gesture.
@@ -750,7 +750,8 @@ extension Computer {
         let saved: JSON
         do { saved = try await runner.call("POST", "/wda/getPasteboard", ["contentType": "plaintext"], timeout: 2, countsAsMiss: false) }
         catch { throw ActionFailure(message: "the clipboard could not be read, so it was not used (the owner's clipboard would be lost); type the text instead", delivery: .notSent) }
-        guard let field = await fieldOnScreen(target: target, timeout: 1.5).field else {
+        let original = await fieldOnScreen(target: target, timeout: 1.5)
+        guard let field = original.field, let front = original.foreground else {
             throw ActionFailure(message: "no field to paste into is listed (tap the field first, or name it with ref)", delivery: .notSent)
         }
         let screen = try await screenSize(until: until)
@@ -797,11 +798,26 @@ extension Computer {
             var item: Element?
             var beforeTap: String?
             var appBeforeTap: String?
-            let menuBy = min(until - 0.3, now() + 2)
+            let menuStart = now()
+            let menuBy = min(until - 0.3, menuStart + 2)
+            var menuBackoff = ReadBackoff(quick: config.quickRead(), interval: 0.2)
+            var menuRead = 0.0
             while item == nil, now() < menuBy {
-                await sleep(seconds: 0.2)
-                if let seen = try? await runner.tree(timeout: max(0.3, min(1.2, menuBy - now())), format: config.treeFormat) {
-                    item = seen.elements.first { e in Self.pasteWords.contains { e.text.lowercased() == $0 } }
+                await sleep(seconds: menuBackoff.next(remaining: menuBy - now(), previousRead: menuRead, elapsed: now() - menuStart))
+                let began = now()
+                guard !PhoneOperationCancellation.stopped, began < menuBy else { break }
+                defer { menuRead = now() - began }
+                if let seen = try? await runner.tree(timeout: min(1.2, menuBy - began), format: config.treeFormat, appAfterSource: true) {
+                    // Use the field's app, since earlier actions may have changed the foreground.
+                    guard !PhoneOperationCancellation.stopped, now() < menuBy,
+                          seen.foreground.bundleID == front.bundleID, seen.foreground.pokiPane == front.pokiPane,
+                          front.bundleID != nil || seen.foreground.name == front.name else { break }
+                    let choices = seen.elements.filter {
+                        !$0.fromPicture && $0.enabled && ["MenuItem", "Button"].contains($0.type) &&
+                            Self.pasteWords.contains($0.text.lowercased())
+                    }
+                    if choices.count > 1 { break }
+                    item = choices.first
                     if item != nil {
                         beforeTap = pasteValue(in: seen.elements)
                         appBeforeTap = seen.foreground.bundleID
@@ -810,7 +826,7 @@ extension Computer {
             }
             guard let item else {
                 await restore()
-                throw ActionFailure(message: "the field's menu showed no Paste item; the text was not pasted (a long press was sent)", delivery: .sent)
+                throw ActionFailure(message: "the field's menu showed no Paste item that could be verified; the text was not pasted (a long press was sent)", delivery: .sent)
             }
             try await Runner.$afterInput.withValue(nil) {
                 try await tap(try pastePoint(item, delivery: .sent), within: item.frame)
@@ -822,9 +838,10 @@ extension Computer {
             if let beforeTap, !text.isEmpty {
                 var backoff = ReadBackoff(quick: config.quickRead())
                 var previousRead = 0.0
-                let firstRegularCheck = now() + 0.25
+                let pastedAt = now()
+                let firstRegularCheck = pastedAt + 0.25
                 while !Task.isCancelled, now() < landedBy {
-                    await sleep(seconds: backoff.next(remaining: landedBy - now(), previousRead: previousRead))
+                    await sleep(seconds: backoff.next(remaining: landedBy - now(), previousRead: previousRead, elapsed: now() - pastedAt))
                     let began = now()
                     guard !Task.isCancelled, began < landedBy else { break }
                     let seen = try? await runner.tree(timeout: min(0.8, landedBy - began), format: config.treeFormat)
@@ -1077,7 +1094,7 @@ extension Computer {
     /// The time one scroll_to may take: more than an action, since it reports where it got to.
     static let scrollCap: Double = 12
 
-    /// Reads the tree every quarter second until the text is there (or gone), or the screen holds still
+    /// Polls for text with early probes for appearance only. The screen holds still
     /// for two reads in a row. Not finding it is a fact, not a failure: the model decides.
     func waitUntil(_ spec: JSON, until: Double) async throws -> String {
         if spec["handoff_done"]?.bool == true {
@@ -1128,7 +1145,7 @@ extension Computer {
                     if present != gone { return "wait_until: \(what) after \(ms) ms" }
                 }
             }
-            if now() < limit { await sleep(seconds: backoff.next(remaining: limit - now(), previousRead: now() - began)) }
+            if now() < limit { await sleep(seconds: backoff.next(remaining: limit - now(), previousRead: now() - began, elapsed: now() - started)) }
         }
         return "wait_until: not seen within \(Int(((limit - started) * 1000).rounded())) ms that \(what) (\(reads) reads)"
     }

@@ -550,6 +550,7 @@ final class FakeTime {
 
 @MainActor
 final class FakeSubscriptionVoice: SubscriptionVoice {
+    var screenSession: UUID?
     private var onEvent: ((String, [String: Any]) -> Void)?
     private var onTool: ((String, String) async -> PhoneAnswer)?
     private(set) var prepareCount = 0

@@ -209,14 +209,11 @@ with a trusted certificate. Screenshot requests to the bridge do not follow redi
   Activity or from the notification). Only then does the bridge tap that element, matched exactly, in that app.
 - A dropped connection never repeats a confirmed request or a phone step that already started. A call outlives the session that asked for it; the next session is told how it ended instead of asking for it again. When Poki Anytime captures opening speech and the connection fails or drops before the server confirms all of it, only unconfirmed or strictly unsent audio stays on this iPhone until you run Poki Anytime again to transcribe it on-device and submit it as text (End on the Live Activity cancels it). If a phone action or reply already started without a server audio position, Poki avoids resending the prefix and posts a note asking you to check whether the rest went through.
 - Stop talking (or speaking over Poki) cancels the reply, never the step running on the phone.
-- Once an answer has played and no step it asked for is running, the conversation waits 8 s for the
-  person to go on in the same session. After 8 s of silence it ends and lets go of the microphone, so
-  iOS's orange dot goes off; a conversation opened with nothing said ends the same way. A
-  conversation opened within 5 minutes of the last end is told up to 6 lines said in that last
-  conversation with something said in it (a conversation nobody spoke in changes nothing), from
-  memory (the chat keeps its own copy as before). In the background Poki stops listening at once, also
-  while connecting, unless a step is running or its answer is still to be said (the step brings another
-  app to the front); that conversation ends as soon as that is said.
+- A live conversation can stay open through foreground silence. In the background, a completely
+  idle call ends after 1 minute by default and releases the microphone. During a ChatGPT microphone
+  call on iOS 27 or later the [timer in the live controls](LIVE.md) can extend this to 5 or 15 minutes
+  for that call. Active screen sharing may continue during this wait. A conversation opened within
+  5 minutes of the last end can use up to 6 lines from the last conversation with speech.
   A conversation never waits for the server for ever: when it owes something (the end of the person's
   speech, an answer, the end of the audio) and the server says nothing for 60 s, or 30 s after Poki went
   to the background, it ends. A step that is running is not counted; its result starts a new wait.

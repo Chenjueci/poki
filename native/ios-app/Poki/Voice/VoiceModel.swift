@@ -867,7 +867,7 @@ final class VoiceModel {
 
     var chatGPTScreenSession: UUID? {
         guard usesCodexLive, ready, holdingMicrophone, appAudio == nil, liveCloseTimeout == nil else { return nil }
-        return (codex as? CodexVoice)?.screenSession
+        return codex.screenSession
     }
 
     var phoneActionsPaused: Bool { actionGate == .paused }
@@ -922,7 +922,13 @@ final class VoiceModel {
     private var inBackground = UIApplication.shared.applicationState == .background
 
     /// How long a background conversation waits while completely idle before ending and releasing the microphone.
-    static let backgroundFollowUp: Duration = .seconds(60)
+    private var idlePolicy = VoiceIdlePolicy()
+    var backgroundWait: VoiceIdlePolicy.Limit { idlePolicy.limit(for: chatGPTScreenSession) }
+
+    func setBackgroundWait(_ limit: VoiceIdlePolicy.Limit, for call: UUID) {
+        idlePolicy.select(limit, for: call, active: chatGPTScreenSession, inBackground: inBackground)
+    }
+
     /// How long an unconfirmed Codex `handoff_request` may hold the session busy before timing out
     /// back to idle when no backend turn starts (e.g. an empty handoff transcript).
     static let codexHandoffGrace: Duration = .seconds(10)
@@ -1000,7 +1006,7 @@ final class VoiceModel {
 
     private func clearVoiceGlance() {
         #if os(iOS) && canImport(ScreenCaptureKit)
-        if #available(iOS 27, *), let id = (codex as? CodexVoice)?.screenSession,
+        if #available(iOS 27, *), let id = codex.screenSession,
            VoiceScreenShare.shared.owner == id { VoiceScreenShare.shared.discardGlance() }
         #endif
     }
@@ -1079,7 +1085,7 @@ final class VoiceModel {
         self.localExecutor = localExecutor ?? VoiceLocalExecutor()
         // Poki in the background goes on with the talk (the owner, 2026-11-13): you speak to it from the
         // app you went to, and the Live Activity says what it is doing and carries End. In the foreground
-        // silence stays open until the owner ends it; in the background it ends after `backgroundFollowUp`
+        // silence stays open until the owner ends it; in the background it ends after the selected period
         // of complete idle, and the wait for a server that says nothing is shorter there.
         lifecycleObservers.append(NotificationCenter.default.addObserver(forName: UIApplication.didEnterBackgroundNotification, object: nil, queue: .main) { [weak self] _ in
             MainActor.assumeIsolated {
@@ -1890,6 +1896,7 @@ final class VoiceModel {
     }
 
     private func endVoiceConnection() {
+        idlePolicy = VoiceIdlePolicy()
         cancelNavigation()
         clearVoiceGlance()
         fastTurn = VoiceFastTurn()
@@ -2037,18 +2044,19 @@ final class VoiceModel {
     /// The answer has played and nothing it asked for is still running or still to be said.
     private var idle: Bool { link != nil && ready && !answerDue }
 
-    /// In the background, once completely idle, the conversation waits `backgroundFollowUp` for the person
+    /// In the background, once completely idle, the conversation waits for the person
     /// to go on; if nobody speaks it ends and lets go of the microphone. In the foreground, silence stays open.
     private func endIfDone() {
         guard inBackground, idle, endWindow == nil else { return }
         let number = session
         let openingDelay = openingCapture?.controller.bufferedDuration ?? .zero
+        let idleLimit = backgroundWait.duration
         endWindow = Task { [weak self, time] in
-            await time.sleep(Self.backgroundFollowUp + openingDelay)
+            await time.sleep(idleLimit + openingDelay)
             guard let self, !Task.isCancelled, number == session else { return }
             endWindow = nil
             guard inBackground, idle else { return }
-            log.add("voice", "nobody spoke for \(Self.backgroundFollowUp) in the background while idle: conversation ended")
+            log.add("voice", "nobody spoke for \(idleLimit) in the background while idle: conversation ended")
             stop()
         }
     }
@@ -4689,6 +4697,11 @@ final class VoiceModel {
         if let reason = contactLookup?.refusal(tool: name, arguments: arguments) {
             return VoicePhoneResult(text: reason, failed: true, screen: nil)
         }
+        #if os(iOS) && canImport(ScreenCaptureKit)
+        if #available(iOS 27, *), !phoneActionsPaused, let call = chatGPTScreenSession {
+            VoiceScreenShare.shared.noteActivity(for: call)
+        }
+        #endif
         let switchNote = name == "look" || name == "read_screen" ? goalTracker.switchReadNote : nil
         let lookupID = contactLookup?.id
         var answer: VoicePhoneResult

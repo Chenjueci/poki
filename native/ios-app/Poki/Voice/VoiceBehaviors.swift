@@ -98,6 +98,26 @@ enum VoiceBehaviorClassifier {
         "why didn't you tap", "why didnt you tap", "why is it not moving", "what is happening", "whats happening",
     ]
 
+    // Match the entire owner utterance. A message body, quotation or
+    // question about resuming must never resume a paused device.
+    private static let spokenControls: [(NSRegularExpression, VoiceTurnIntent)] = [
+        (#"^(?:你)?(?:先|暂时|现在先|暂且)?(?:别|不要|不用)(?:再)?(?:动|碰|操作|控制)(?:我的|这个|这台)?(?:手机|屏幕|荧幕|萤幕|设备)(?:了|呀|啊)?$"#, .pauseActions),
+        (#"^(?:你)?(?:先|暂时|现在先|暂且)?(?:停一下|等一下|先等|稍等|等等|先停|暂停一下|暂停)(?:手上的)?(?:操作|任务|执行)?(?:一会儿|一会|一下)?$"#, .pauseActions),
+        (#"^(?:咱们|我们|你)?(?:就|现在|可以)?(?:接着|接著|继续|恢复)(?:刚才的|之前的|刚刚的)?(?:弄|做|干|操作|处理|执行|做完|来)(?:下去|起来|了)?$"#, .resumeActions),
+        (#"^(?:你)?(?:先|暂时|现在先)?(?:别|不要|不用)(?:再)?(?:念|读|播报|朗读|说)(?:给我听|出来|出声|给我|这段话|消息)(?:了|啊|啦)?$"#, .quietOnly),
+        (#"^(?:(?:当前|这个|这项|刚才的|刚刚的|上面那个)(?:任务|操作|事|事情|工作)|这件事(?:情|儿)?)?[，,]?(?:就)?(?:不用|不要|别|不必)(?:再|继续)?(?:做|弄|操作|执行|处理|办|进行)(?:下去)?了$"#, .cancelTask),
+        (#"^(?:你|咱们|我们)?(?:现在|目前|刚才)?(?:已经)?(?:忙|做|弄|处理|执行|进行|操作|进展)到(?:哪|哪儿|哪里|哪一步|第几步|什么程度|哪个环节)(?:了|啦|呢|了呀|啊|了没)?[?？]?$"#, .progressQuery),
+        (#"^(?:你)?(?:现在|目前)?(?:给我)?(?:说说|告诉我|汇报|报|讲|说)(?:一下|下)?(?:当前|现在的|目前的|任务的|任务)?(?:进展|进度)(?:如何|怎么样)?[?？]?$"#, .progressQuery),
+    ].map { (pattern: String, intent: VoiceTurnIntent) in
+        (try! NSRegularExpression(pattern: pattern), intent)
+    }
+
+    static func spokenControl(_ request: String) -> VoiceTurnIntent? {
+        guard request.utf8.count <= 180, request.unicodeScalars.contains(where: { $0.properties.isIdeographic }) else { return nil }
+        let range = NSRange(request.startIndex..., in: request)
+        return spokenControls.first { $0.0.firstMatch(in: request, range: range) != nil }?.1
+    }
+
     private static let noiseWords: Set<String> = [
         "嘶", "嘶嘶", "沙沙", "滋滋", "嗡嗡", "咔嚓", "咔哒", "啪", "砰", "咳", "咳咳",
         "hmm", "hm", "uh", "um", "er", "tsk", "pfft",
@@ -155,7 +175,10 @@ enum VoiceBehaviorClassifier {
         if matchesExactOrPrefix(utterance, in: cancelPhrases) { return .cancelTask }
         if matchesExact(utterance, in: quietPhrases) { return .quietOnly }
         if matchesExact(utterance, in: pausePhrases) { return .pauseActions }
-        if matchesExact(utterance, in: resumePhrases) { return .resumeActions }
+        // speechParts drops question marks, which would turn "resume?" into permission.
+        if matchesExact(utterance, in: resumePhrases) {
+            return cleaned.contains("?") || cleaned.contains("？") ? .command : .resumeActions
+        }
         if matchesExact(utterance, in: progressPhrases) { return .progressQuery }
         let request = PersonalCommands.request(cleaned)
         if quietPhrases.contains(request) || ["别说话继续做", "别说话，继续做", "安静执行", "别出声"].contains(request) { return .quietOnly }
@@ -163,6 +186,7 @@ enum VoiceBehaviorClassifier {
         if resumePhrases.contains(request) || ["接着刚才的做", "接着做完", "继续刚才的任务"].contains(request) { return .resumeActions }
         if progressPhrases.contains(request) || ["现在做到哪一步了", "进度如何", "汇报一下进度"].contains(request) { return .progressQuery }
         if cancelPhrases.contains(request) || ["算了", "取消任务", "取消刚才的操作", "不做了", "停止任务", "不用继续了"].contains(request) { return .cancelTask }
+        if let intent = spokenControl(request) { return intent }
         if let comma = request.lastIndex(where: { "，,".contains($0) }),
            ["算了", "算了吧", "取消", "不用了", "别做了"].contains(String(request[request.index(after: comma)...])),
            VoiceNavigation.simple(String(request[..<comma])) != nil { return .cancelTask }

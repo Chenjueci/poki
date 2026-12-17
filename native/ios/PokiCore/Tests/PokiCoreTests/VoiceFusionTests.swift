@@ -83,8 +83,35 @@ final class VoiceFusionTests: XCTestCase {
         XCTAssertNil(glance.take())
     }
 
+    func testAdaptiveCalculatorPolicy() {
+        for n in 2...6 {
+            XCTAssertTrue(Computer.prefersIndividualKeys(verificationTime: 0.008, count: n))
+            XCTAssertFalse(Computer.prefersIndividualKeys(verificationTime: 0.040, count: n))
+        }
+    }
+
+    func testFastCalculatorUsesIndividualKeysAndStopsOnNewAlert() async throws {
+        for alert in [false, true] {
+            let (core, wda) = await fixture(calculator: true)
+            let ref = try XCTUnwrap(core.computer.refs.first { $0.value.label == "1" }?.key)
+            let count = LockedBox(0)
+            wda.set("POST /wda/tap") { [weak wda] _ in
+                let n = count.update { $0 += 1; return $0 }
+                let display = String(repeating: "1", count: n)
+                let rows = (0...9).map { ("Key", String($0)) } + [(alert ? "Alert" : "StaticText", display)]
+                wda?.source(rows, app: "Calculator")
+                return (200, ["value": .null])
+            }
+            let result = await core.tool("do", arguments: #"{"actions":[{"tap":\#(ref)},{"tap":\#(ref)},{"tap":\#(ref)}]}"#)
+            XCTAssertEqual(result.isError, alert, result.text)
+            XCTAssertEqual(count.value, alert ? 1 : 3, result.text)
+            XCTAssertTrue(wda.bodies("POST /actions").isEmpty)
+        }
+    }
+
     func testCalculatorActionsAreOneNonOverlappingTouchSequence() async throws {
         let (core, wda) = await fixture(calculator: true)
+        wda.delay("GET /source", 0.045)
         let one = try XCTUnwrap(core.computer.refs.first { $0.value.label == "1" }?.key)
         let answer = await core.tool("do", arguments: #"{"actions":[{"tap":\#(one)},{"tap":\#(one)},{"tap":\#(one)}]}"#)
         XCTAssertFalse(answer.isError, answer.text)
@@ -104,6 +131,7 @@ final class VoiceFusionTests: XCTestCase {
 
     func testStableGroupedResultAvoidsTheFixedTapPause() async throws {
         let (core, wda) = await fixture(calculator: true)
+        wda.delay("GET /source", 0.045)
         let ref = try XCTUnwrap(core.computer.refs.first { $0.value.label == "1" }?.key)
         wda.set("POST /actions") { _ in
             wda.source([("StaticText", "111")] + (0...9).map { ("Key", String($0)) }, app: "Calculator")
@@ -135,7 +163,7 @@ final class VoiceFusionTests: XCTestCase {
             let (core, wda) = await fixture(calculator: true)
             let ref = try XCTUnwrap(core.computer.refs.first { $0.value.label == "2" }?.key)
             if changed { wda.source([("Alert", "OK")]) }
-            else { wda.set("POST /actions") { _ in (500, ["value": ["error": "unknown error", "message": "delivery failed"]]) } }
+            else { wda.delay("GET /source", 0.045); wda.set("POST /actions") { _ in (500, ["value": ["error": "unknown error", "message": "delivery failed"]]) } }
             let answer = await core.tool("do", arguments: #"{"actions":[{"tap":\#(ref)},{"tap":\#(ref)}]}"#)
             XCTAssertTrue(answer.isError, answer.text)
             XCTAssertTrue(wda.bodies("POST /wda/tap").isEmpty)

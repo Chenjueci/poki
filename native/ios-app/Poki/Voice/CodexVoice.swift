@@ -2,9 +2,14 @@ import Foundation
 import Observation
 
 @MainActor protocol SubscriptionVoice {
+    var screenSession: UUID? { get }
     func prepare(onEvent: @escaping (String, [String: Any]) -> Void, onTool: @escaping (String, String) async -> PhoneAnswer) async throws
     func start(offer: String) async throws -> String
     func stop()
+}
+
+extension SubscriptionVoice {
+    var screenSession: UUID? { nil }
 }
 
 @MainActor

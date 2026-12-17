@@ -4,13 +4,35 @@ import XCTest
 final class ReadBackoffTests: XCTestCase {
     func testCadenceDeadlineAndSlowRunner() {
         var quick = ReadBackoff(quick: true)
-        XCTAssertEqual((0..<5).map { _ in quick.next(remaining: 1) }, [0.05, 0.1, 0.2, 0.25, 0.25])
-        XCTAssertEqual(quick.next(remaining: 0.02), 0.02)
-        XCTAssertEqual(quick.next(remaining: -1), 0)
+        var elapsed = 0.0
+        for checkpoint in [0.05, 0.12, 0.21, 0.25, 0.50] {
+            elapsed += quick.next(remaining: 1, elapsed: elapsed)
+            XCTAssertEqual(elapsed, checkpoint, accuracy: 0.001)
+        }
+        XCTAssertEqual(quick.next(remaining: 0.02, elapsed: elapsed), 0.02)
+        XCTAssertEqual(quick.next(remaining: -1, elapsed: elapsed), 0)
         var slow = ReadBackoff(quick: true)
-        XCTAssertEqual(slow.next(remaining: 1, previousRead: 0.2), 0.25)
+        XCTAssertEqual(slow.next(remaining: 1, previousRead: 0.2, elapsed: 0.2), 0.25)
         var disabled = ReadBackoff(quick: false)
-        XCTAssertEqual(disabled.next(remaining: 1), 0.25)
+        XCTAssertEqual(disabled.next(remaining: 1, elapsed: 0.01), 0.25)
+    }
+
+    func testAdjustForReadDurationInsteadOfAddingItToTheNextPoll() {
+        var probes = ReadBackoff(quick: true)
+        XCTAssertEqual(probes.next(remaining: 1, previousRead: 0.01, elapsed: 0.01), 0.04, accuracy: 0.001)
+        XCTAssertEqual(probes.next(remaining: 1, previousRead: 0.01, elapsed: 0.06), 0.06, accuracy: 0.001)
+        XCTAssertEqual(probes.next(remaining: 1, previousRead: 0.06, elapsed: 0.18), 0.07, accuracy: 0.001)
+        var menu = ReadBackoff(quick: true, interval: 0.2)
+        XCTAssertEqual(menu.next(remaining: 1, elapsed: 0.125), 0.075, accuracy: 0.001)
+    }
+
+    func testModerateReadCostFitsOneExtraCheckWithoutDelayingTheRegularOne() {
+        var probes = ReadBackoff(quick: true)
+        XCTAssertEqual(probes.next(remaining: 1, previousRead: 0.08, elapsed: 0.08), 0.045, accuracy: 0.001)
+        XCTAssertEqual(probes.next(remaining: 1, previousRead: 0.08, elapsed: 0.205), 0.045, accuracy: 0.001)
+        XCTAssertEqual(probes.next(remaining: 1, previousRead: 0.08, elapsed: 0.33), 0.25)
+        var clipped = ReadBackoff(quick: true)
+        XCTAssertEqual(clipped.next(remaining: 0.012, previousRead: 0.08, elapsed: 0.08), 0.012)
     }
 
     func testEarlyTextOnSecondRead() async {

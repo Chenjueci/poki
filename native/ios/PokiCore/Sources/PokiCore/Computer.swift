@@ -2045,11 +2045,14 @@ final class Computer: @unchecked Sendable {
         // Screen known immediately before the action recorded in `changed`.
         var beforeChanged: [Element]?
         defer { if let line = logError ?? error { failureLog.value = line } }
+        var individualKeys = false
         if voiceKeys, !moved, offset == 0, approved.isEmpty, onActionSucceeded == nil,
            let batch = await voiceKeypad(actions, until: until - config.readTimeout - 0.5) {
-            // The whole gesture was submitted from one verified layout. Use that
-            // baseline to finish early only after two matching post-input reads.
-            return (batch.sent, batch.error, batch.error == nil ? "keypad" : nil, [], batch.error == nil ? lastAll : nil)
+            if !batch.individual {
+                // Confirm a grouped gesture from the verified pre-input layout.
+                return (batch.sent, batch.error, batch.error == nil ? "keypad" : nil, [], batch.error == nil ? lastAll : nil)
+            }
+            individualKeys = true
         }
         for (i, action) in actions.enumerated() {
             let index = offset + i
@@ -2063,6 +2066,15 @@ final class Computer: @unchecked Sendable {
                 did.append("\(action.serialized()) (not_sent)")
                 error = "action \(index + 1) was not sent: \(held)\(i + 1 < actions.count ? "; the actions after it were not sent" : "")"
                 break
+            }
+            if individualKeys, moved {
+                guard let fresh = check.fresh, skillStepApp == "com.apple.calculator",
+                      Self.safeVoiceLayout(fresh), Self.isNumericKeypad(fresh),
+                      !fresh.contains(where: { $0.type == "Keyboard" }),
+                      availableToVoice(), await followUnlocked(), !PhoneOperationCancellation.stopped else {
+                    error = "not_sent: calculator changed or became unavailable. Check the result before continuing."
+                    break
+                }
             }
             let cap = actionCap(action)
             let actionsUntil = min(until - config.readTimeout - 0.5, now() + cap)
@@ -3184,7 +3196,9 @@ final class Computer: @unchecked Sendable {
                     if signature != before {
                         previousCandidates = stableCandidates(visible)
                         targetAt = treeAt
-                        await sleep(seconds: min(0.035, max(0, pause - (now() - began))))
+                        // Space the starts of the two reads by at least 35 ms.
+                        let gap = max(0, 0.035 - sampleTook)
+                        if gap > 0 { await sleep(seconds: min(gap, max(0, pause - (now() - began)))) }
                         continue
                     }
                 }

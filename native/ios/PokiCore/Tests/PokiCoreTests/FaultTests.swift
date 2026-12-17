@@ -324,6 +324,23 @@ final class FaultTests: XCTestCase {
         XCTAssertTrue(result.text.contains("(pasted); the field now reads \"密码不是这个\""), result.text)
     }
 
+    func testPasteStopsIfAnotherAppShowsTheSameMenuAfterTheHold() async {
+        let (core, wda, _) = makeCore()
+        let field = Field()
+        field.install(wda)
+        wda.set("GET /wda/activeAppInfo") { _ in
+            let app = field.menuShown.value ? "com.apple.mobilesafari" : "com.apple.mobilenotes"
+            return (200, ["value": ["bundleId": .string(app)]])
+        }
+        _ = await core.call("look", [:])
+        let answer = await core.call("do", ["actions": [["type": "private", "via": "paste"]]])
+        XCTAssertTrue(answer.isError, answer.text)
+        XCTAssertTrue(field.menuShown.value)
+        XCTAssertTrue(wda.bodies("POST /wda/tap").isEmpty)
+        XCTAssertEqual(field.value.value, "")
+        XCTAssertEqual(field.clipboard.value, "owner's clipboard")
+    }
+
     func testOffscreenPasteFieldIsRejectedBeforeClearingOrChangingTheClipboard() async {
         let (core, wda, _) = makeCore()
         let field = Field(frame: [400, 100, 20, 40])

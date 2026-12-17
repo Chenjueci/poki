@@ -39,4 +39,67 @@ final class VoiceScreenWindowTests: XCTestCase {
         buffer.prune(at: 6)
         XCTAssertTrue(buffer.history(for: ticket, at: 1.5).isEmpty)
     }
+
+    func testBurstExpiresAndConstraintsWinEvenAfterMoreActivity() {
+        var sampler = VoiceFrameSampler()
+        sampler.boost(at: 0)
+        var samples = [Int]()
+        for tick in 0...180 {
+            let time = Double(tick) / 60
+            if sampler.due(at: time, constrained: false) {
+                samples.append(tick)
+                sampler.sampled(at: time)
+            }
+        }
+        XCTAssertEqual(Array(samples.prefix(8)), Array(stride(from: 0, to: 120, by: 15)))
+        XCTAssertEqual(samples.count, 9)
+        XCTAssertGreaterThanOrEqual(samples.last ?? 0, 162)
+        sampler.boost(at: 3)
+        XCTAssertFalse(sampler.due(at: 3.25, constrained: true))
+        XCTAssertTrue(sampler.due(at: 3.25, constrained: false))
+        XCTAssertTrue(sampler.due(at: 3.8, constrained: true))
+        XCTAssertFalse(sampler.due(at: 1, constrained: false))
+        XCTAssertFalse(sampler.due(at: .infinity, constrained: false))
+    }
+
+    func testBurstKeepsUsefulHistoryWithinTheOriginalByteBudget() {
+        var small = VoiceScreenWindow()
+        var large = VoiceScreenWindow()
+        let jpeg = Data(repeating: 1, count: VoiceScreenWindow.maxBytes)
+        for tick in 0..<48 {
+            let time = Double(tick) / 4
+            small.append(Data([UInt8(tick)]), at: time)
+            large.append(jpeg, at: time)
+            XCTAssertLessThanOrEqual(large.retainedBytes, 6 * VoiceScreenWindow.maxBytes)
+            XCTAssertLessThanOrEqual(small.frameCount, 24)
+        }
+        XCTAssertEqual(small.frameCount, 24)
+        XCTAssertEqual(large.frameCount, 6)
+        let now = 11.875
+        let past = small.history(for: small.request(seconds: 1, at: now), at: now)
+        XCTAssertTrue((past.first?["text"] as? String)?.contains("1125 ms") == true)
+        for seconds in 1...5 {
+            let ticket = large.request(seconds: seconds, at: now)
+            XCTAssertFalse(large.history(for: ticket, at: now).isEmpty)
+        }
+        small.prune(at: 17.75)
+        XCTAssertEqual(small.retainedBytes, 0)
+    }
+
+    func testOnlyTheCurrentForegroundCallCanExtendTheIdleLimit() {
+        var policy = VoiceIdlePolicy()
+        let call = UUID(), other = UUID()
+        XCTAssertEqual(policy.limit(for: call).duration, .seconds(60))
+        policy.select(.fifteenMinutes, for: call, active: call, inBackground: true)
+        policy.select(.fiveMinutes, for: call, active: other, inBackground: false)
+        XCTAssertEqual(policy.limit(for: call), .standard)
+        policy.select(.fiveMinutes, for: call, active: call, inBackground: false)
+        XCTAssertEqual(policy.limit(for: call).duration, .seconds(300))
+        policy.select(.fifteenMinutes, for: call, active: call, inBackground: false)
+        XCTAssertEqual(policy.limit(for: call).duration, .seconds(900))
+        XCTAssertEqual(policy.limit(for: other), .standard)
+        XCTAssertEqual(policy.limit(for: nil), .standard)
+        policy.select(.standard, for: call, active: call, inBackground: false)
+        XCTAssertEqual(policy.limit(for: call), .standard)
+    }
 }

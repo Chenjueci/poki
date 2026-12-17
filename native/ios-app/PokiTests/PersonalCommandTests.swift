@@ -34,6 +34,32 @@ final class PersonalCommandTests: XCTestCase {
         XCTAssertNil(turn.navigationID)
     }
 
+    func testConversationalControlsAndVariations() {
+        let groups: [(VoiceTurnIntent, [String])] = [
+            (.pauseActions, ["请你暂时别操作手机", "先别碰我的手机", "麻烦你先等一下", "暫時不要動螢幕"]),
+            (.resumeActions, ["咱们接着弄吧", "我们现在继续操作", "接着刚才的做", "请你接着做下去"]),
+            (.quietOnly, ["先别念给我听", "暂时不要再朗读出来", "别读出声", "请不要说给我听"]),
+            (.cancelTask, ["这件事不用做了", "这个任务就不要再执行了", "刚才的工作不必处理了", "这件事情不用办了"]),
+            (.progressQuery, ["现在忙到哪一步啦", "你目前已经处理到哪了？", "现在进展到哪个环节了", "给我讲一下目前的进展"])
+        ]
+        for (expected, phrases) in groups {
+            for phrase in phrases {
+                XCTAssertEqual(VoiceBehaviorClassifier.classify(text: phrase), expected, phrase)
+                XCTAssertEqual(VoiceBehaviorClassifier.classify(text: phrase, source: .appPlayback), .nonOwner(.appPlayback))
+                XCTAssertEqual(VoiceBehaviorClassifier.classify(text: "帮我跟她说“" + phrase + "”"), .command)
+            }
+        }
+        XCTAssertTrue(PersonalCommands.observationOnly("请你暂时别操作手机"))
+        XCTAssertTrue(VoiceTaskRelationClassifier.isStopUtterance("这件事不用做了"))
+    }
+
+    func testConversationalControlsNeverResumeFromQuestionsOrDictation() {
+        for text in ["继续？", "继续操作？", "resume?", "咱们接着弄吗？", "咱们接着弄？", "不要继续操作", "只有我说继续操作才能继续", "在微信输入现在忙到哪一步啦",
+                     "帮我打开微信给老婆发消息说这件事不用做了", "「暂时别碰手机」", "读出屏幕里的“接着做”", "请先不要再说这件事不用做了"] {
+            XCTAssertEqual(VoiceBehaviorClassifier.classify(text: text), .command, text)
+        }
+    }
+
     func testOwnerSpeechAndSpokenCorrections() {
         let good: [(String, VoiceNavigation)] = [
             ("麻烦你，帮我把计算器打开一下吧。", .calculator), ("請幫我打開時鐘", .clock),

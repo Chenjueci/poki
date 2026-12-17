@@ -10,6 +10,10 @@ Run bash native/ios-app/scripts/check-long-task.sh with Swift 6.2. On macOS also
 
 ## Faster screen response
 
-The existing Read When the Screen Settles option (enabled by default) also controls early checks for text appearance and paste confirmation. Intervals start at 50 ms, then 100, 200 and 250 ms. Reads taking at least 150 ms restore the regular cadence. Earlier probes may increase energy use and can detect transient text. Disappearance and stability waits keep the original cadence. The layout comparison reuses filtering within each observation, never across different actions.
+Read When the Screen Settles (on by default) enables early checks for text appearance, the paste menu and paste confirmation. Target times are 50, 120 and 210 ms from the start of a wait. The first regular check stays near 250 ms, or 200 ms for the paste menu. A moderately slow first read can use one halfway check when both reads leave at least 25 ms of rest. Probes that would crowd a slow read or the regular check are skipped. A read taking at least 150 ms restores the regular cadence for that wait. Disappearance and stability waits keep their existing cadence. Early probes can increase energy use and detect transient text.
 
-Run swift test --package-path native/ios/PokiCore --filter 'ReadBackoff|WaitUntil|Paste|SettledTree|QuickRead' with Swift 6.2. All 17 selected tests passed on Linux. With the FakeWDA fixture in testEarlyTextOnSecondRead, extending the timeout to 1000 ms and recording five wait_until results per setting gave 252, 252, 251, 252, 251 ms with quick reading disabled and 51, 52, 51, 51, 51 ms enabled. The target was available on the second read. These are simulated local waits only. Validate with real app transitions, paste permission prompts and long lists on device before deployment.
+Validate on-device with long lists, transitions and paste permission prompts. If a different app or pane appears after a long press or the paste action is ambiguous, Poki skips the tap and attempts to restore the original clipboard. Run the following regression tests with Swift 6.2.
+
+```sh
+swift test --package-path native/ios/PokiCore --filter 'ReadBackoff|WaitUntil|Paste|SettledTree|QuickRead'
+```
