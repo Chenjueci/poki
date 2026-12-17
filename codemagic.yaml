@@ -1,0 +1,119 @@
+# Poki unsigned IPA on Codemagic — fallback for the GitHub Actions xcode-27 queue.
+# Mirrors .github/workflows/ios-ipa.yml + .github/actions/build-ipa (external edition).
+# Manual trigger only: no `triggering:` section, so pushes never burn build minutes.
+# Start it from the Codemagic UI on branch feat/iphone-fusion.
+workflows:
+  poki-ipa:
+    name: Poki unsigned IPA (external)
+    instance_type: mac_mini_m2
+    max_build_duration: 90
+    environment:
+      xcode: 27.2
+      vars:
+        POKI_EDITIONS: external
+    cache:
+      cache_paths:
+        - $HOME/.cargo/registry
+        - $HOME/.cargo/git
+        - native/launcher/target
+        - build/codex-voice/aarch64-apple-ios/target
+    scripts:
+      - name: Check Xcode, Metal Toolchain and iOS SDK
+        script: |
+          set -euo pipefail
+          xcodebuild -version
+          has_metal() {
+            local said
+            said="$(xcrun metal --version 2>&1 || true)"
+            case "$said" in
+              *"missing Metal Toolchain"*|*"unable to find utility"*) return 1 ;;
+            esac
+            return 0
+          }
+          if ! has_metal; then
+            echo "No Metal Toolchain: downloading it"
+            xcodebuild -downloadComponent MetalToolchain
+            has_metal || { echo "Metal Toolchain still missing"; exit 1; }
+          fi
+          SDK="$(xcrun --sdk iphoneos --show-sdk-version)"
+          echo "iOS SDK $SDK"
+          # Same gates as build-ipa: below 27.1 the app is letterboxed on iPhone Duo.
+          if [ "$(printf '%s\n' 27.1 "$SDK" | sort -V | head -1)" != 27.1 ]; then
+            echo "iOS SDK $SDK is before 27.1; pick a newer Xcode in codemagic.yaml"
+            exit 1
+          fi
+          # Siri AI tools need the 27.3 SDK; on 27.2 the IPA is built without them.
+          if [ "$(printf '%s\n' 27.3 "$SDK" | sort -V | head -1)" = 27.3 ]; then
+            echo "POKI_SIRI_TOOLS_FLAG=POKI_SIRI_TOOLS" >> "$CM_ENV"
+          else
+            echo "iOS SDK $SDK is before 27.3: this IPA has no Siri AI tools."
+            echo "POKI_SIRI_TOOLS_FLAG=" >> "$CM_ENV"
+          fi
+      - name: Install Rust toolchain and XcodeGen if missing
+        script: |
+          set -euo pipefail
+          export PATH="$HOME/.cargo/bin:$PATH"
+          if ! command -v rustup >/dev/null; then
+            curl --proto '=https' --tlsv1.2 -sSf https://sh.rustup.rs | sh -s -- -y --default-toolchain stable --no-modify-path
+          fi
+          rustup update stable --no-self-update
+          rustup default stable
+          rustup target add aarch64-apple-ios
+          command -v xcodegen >/dev/null || brew install xcodegen
+          cargo --version; xcodegen --version
+      - name: PokiLauncher (Rust static library for the phone)
+        script: |
+          set -euo pipefail
+          export PATH="$HOME/.cargo/bin:$PATH"
+          native/launcher/fetch-idevice.sh
+          cargo build --release --locked --target aarch64-apple-ios --manifest-path native/launcher/Cargo.toml
+          ls -la native/launcher/target/aarch64-apple-ios/release/libpoki_launcher.a
+      - name: Codex Voice (Rust static library for the phone)
+        script: |
+          set -euo pipefail
+          export PATH="$HOME/.cargo/bin:$PATH"
+          native/codex-voice/build.sh build aarch64-apple-ios
+          ls -la build/codex-voice/aarch64-apple-ios/target/aarch64-apple-ios/release/libpoki_codex_voice.a
+      - name: Assets and project
+        script: |
+          set -euo pipefail
+          native/ios-app/scripts/make-assets.sh
+          xcodegen generate --spec native/ios-app/project.yml
+          xcodegen generate --spec native/ios-app/project-external.yml
+      - name: Build and package (unsigned)
+        script: |
+          set -euo pipefail
+          mkdir -p build out
+          VERSION="$(tr -d ' \n' < native/ios-app/VERSION)"
+          BUILD="${BUILD_NUMBER:-1}"
+          for edition in ${POKI_EDITIONS:-external}; do
+            project=Poki
+            ipa=Poki-unsigned.ipa
+            if [ "$edition" = external ]; then project=PokiExternal; ipa=Poki-external-unsigned.ipa; fi
+            echo "== $edition edition =="
+            xcodebuild build \
+              -project "native/ios-app/$project.xcodeproj" -scheme Poki -configuration Release \
+              -destination generic/platform=iOS -derivedDataPath "build/app-$edition" \
+              CODE_SIGNING_ALLOWED=NO CODE_SIGN_IDENTITY="" CODE_SIGNING_REQUIRED=NO ARCHS=arm64 \
+              MARKETING_VERSION="$VERSION" CURRENT_PROJECT_VERSION="$BUILD" \
+              POKI_SIRI_TOOLS_FLAG="${POKI_SIRI_TOOLS_FLAG:-}" \
+              2>&1 | tee "build/app-$edition.log" | grep --line-buffered -E "error:|BUILD (SUCCEEDED|FAILED)|\*\* |^=== BUILD TARGET|^PhaseScriptExecution |^SwiftDriver |^Ld "
+            native/ios-app/scripts/package-app.sh \
+              "build/app-$edition/Build/Products/Release-iphoneos/Poki.app" \
+              "$edition" "out/$ipa" "$VERSION" "$BUILD"
+            python3 native/ios-app/scripts/export-signing.py \
+              "build/app-$edition/Build/Products/Release-iphoneos/Poki.app" \
+              "$edition" "out/signing/$edition"
+          done
+          ditto -c -k --keepParent out/signing out/Poki-signing.zip
+          (cd out && shasum -a 256 *.ipa | tee SHA256SUMS)
+          for ipa in out/*.ipa; do
+            unzip -p "$ipa" Payload/Poki.app/Info.plist > build/ipa-Info.plist
+            V=$(/usr/libexec/PlistBuddy -c 'Print :CFBundleShortVersionString' build/ipa-Info.plist)
+            B=$(/usr/libexec/PlistBuddy -c 'Print :CFBundleVersion' build/ipa-Info.plist)
+            echo "$ipa: Poki $V ($B)"; test "$V" = "$VERSION" && test "$B" = "$BUILD"
+          done
+    artifacts:
+      - out/*.ipa
+      - out/Poki-signing.zip
+      - out/SHA256SUMS
