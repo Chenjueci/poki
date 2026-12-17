@@ -1,0 +1,8 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 402 874" width="402" height="874">
+    <defs>
+    <radialGradient id="mist"><stop stop-color="#145e7c" stop-opacity=".72"/><stop offset="1" stop-color="#145e7c" stop-opacity="0"/></radialGradient>
+    <radialGradient id="veil"><stop stop-color="#5238b0" stop-opacity=".82"/><stop offset="1" stop-color="#5238b0" stop-opacity="0"/></radialGradient>
+    </defs>
+    <path fill="#080e20" d="M0 0H402V874H0Z"/>
+    <circle fill="url(#mist)" cx="0" cy="471" r="344"/><circle fill="url(#veil)" cx="355" cy="689" r="346"/>
+    </svg>

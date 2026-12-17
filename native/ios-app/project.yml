@@ -1,0 +1,39 @@
+# Full build: the app supplies its own local developer connection.
+include: project-base.yml
+name: Sato
+packages:
+  SatoLoopback:
+    path: ../ios/SatoLoopback
+targets:
+  Sato:
+    entitlements:
+      path: Sato/SatoLocal.entitlements
+      properties:
+        com.apple.developer.networking.networkextension: [packet-tunnel-provider]
+    dependencies:
+      - target: SatoTunnel
+  SatoTunnel:
+    type: app-extension
+    platform: iOS
+    sources:
+      - SatoTunnel
+      - Shared/TunnelStopSignal.swift
+    info:
+      path: SatoTunnel/Info.plist
+      properties:
+        CFBundleDisplayName: Sato Local Connection
+        CFBundleShortVersionString: $(MARKETING_VERSION)
+        CFBundleVersion: $(CURRENT_PROJECT_VERSION)
+        NSExtension:
+          NSExtensionPointIdentifier: com.apple.networkextension.packet-tunnel
+          NSExtensionPrincipalClass: $(PRODUCT_MODULE_NAME).PacketTunnelProvider
+    entitlements:
+      path: SatoTunnel/SatoTunnel.entitlements
+      properties:
+        com.apple.developer.networking.networkextension: [packet-tunnel-provider]
+    dependencies:
+      - package: SatoLoopback
+    settings:
+      base:
+        PRODUCT_BUNDLE_IDENTIFIER: $(SATO_BUNDLE_ID).tunnel
+        APPLICATION_EXTENSION_API_ONLY: YES

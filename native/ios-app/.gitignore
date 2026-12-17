@@ -1,0 +1,27 @@
+Sato/Assets.xcassets/
+Sato/LaunchImages/
+SatoWidgets/Assets.xcassets/
+*.xcodeproj/*
+!Sato.xcodeproj/project.xcworkspace/
+Sato.xcodeproj/project.xcworkspace/*
+!Sato.xcodeproj/project.xcworkspace/xcshareddata/
+Sato.xcodeproj/project.xcworkspace/xcshareddata/*
+!Sato.xcodeproj/project.xcworkspace/xcshareddata/swiftpm/
+Sato.xcodeproj/project.xcworkspace/xcshareddata/swiftpm/*
+!Sato.xcodeproj/project.xcworkspace/xcshareddata/swiftpm/Package.resolved
+!SatoExternal.xcodeproj/project.xcworkspace/
+SatoExternal.xcodeproj/project.xcworkspace/*
+!SatoExternal.xcodeproj/project.xcworkspace/xcshareddata/
+SatoExternal.xcodeproj/project.xcworkspace/xcshareddata/*
+!SatoExternal.xcodeproj/project.xcworkspace/xcshareddata/swiftpm/
+SatoExternal.xcodeproj/project.xcworkspace/xcshareddata/swiftpm/*
+!SatoExternal.xcodeproj/project.xcworkspace/xcshareddata/swiftpm/Package.resolved
+# Written by xcodegen from project.yml.
+Sato/Info.plist
+Sato/Sato.entitlements
+Sato/SatoLocal.entitlements
+SatoWidgets/Info.plist
+SatoWidgets/SatoWidgets.entitlements
+SatoTunnel/Info.plist
+SatoTunnel/SatoTunnel.entitlements
+Sato/LaunchScreen.storyboard

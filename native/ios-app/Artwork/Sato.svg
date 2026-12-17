@@ -1,0 +1,28 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1024 1024" width="1024" height="1024">
+  <defs>
+    <radialGradient id="night" cx=".78" cy="1.08" r="1.15">
+      <stop stop-color="#4c36b7"/><stop offset=".53" stop-color="#16204b"/><stop offset="1" stop-color="#070e20"/>
+    </radialGradient>
+    <radialGradient id="tide" cx=".13" cy="-.12" r=".89">
+      <stop stop-color="#10bba4" stop-opacity=".6"/><stop offset="1" stop-color="#2360ad" stop-opacity="0"/>
+    </radialGradient>
+    <linearGradient id="rise" x1=".95" y1=".2" x2=".13" y2=".73">
+      <stop stop-color="#ecfffa"/><stop offset=".42" stop-color="#75ffe0"/><stop offset=".87" stop-color="#48cdff"/><stop offset="1" stop-color="#379bfd"/>
+    </linearGradient>
+    <linearGradient id="fold" x1=".13" y1=".14" x2=".93" y2=".83">
+      <stop stop-color="#3478dc"/><stop offset=".29" stop-color="#9edbff"/><stop offset=".57" stop-color="#f2f7ff"/><stop offset="1" stop-color="#876eff"/>
+    </linearGradient>
+    <linearGradient id="fall" x1=".99" y1=".26" x2=".05" y2=".83">
+      <stop stop-color="#7755f9"/><stop offset=".39" stop-color="#ab91ff"/><stop offset="1" stop-color="#f4ebff"/>
+    </linearGradient>
+  </defs>
+  <g id="background">
+    <path fill="url(#night)" d="M0 0H1024V1024H0Z"/>
+    <path fill="url(#tide)" d="M0 0H1024V1024H0Z"/>
+  </g>
+  <g id="signal" transform="rotate(-15 512 512)">
+    <path fill="url(#rise)" d="M264 409C264 248 402 174 557 174H803L732 266Q690 322 607 322H481C388 322 321 359 289 456Z"/>
+    <path fill="url(#fold)" d="M264 409C264 351 322 304 421 304L547 304C428 315 393 346 425 387C463 435 697 438 750 554Q764 583 760 615C760 673 702 720 603 720H477C596 709 631 678 599 637C561 589 327 586 274 470Q262 445 264 409Z"/>
+    <path fill="url(#fall)" d="M760 615C760 776 622 850 467 850H221L292 758Q334 702 417 702H543C636 702 703 665 735 568Z"/>
+  </g>
+</svg>

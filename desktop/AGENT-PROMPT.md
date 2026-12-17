@@ -1,0 +1,1 @@
+Help me install Sato on my iPhone. Use the local Sato source tree and its README. Use the Sato external IPA and the matching signing archive built from the same commit. Keep Apple credentials and pairing records on my devices. Never request passwords, pairing files, or MCP links in chat.
