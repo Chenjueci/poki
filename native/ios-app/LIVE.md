@@ -55,3 +55,25 @@ bash native/ios-app/scripts/check-long-task.sh
 ```
 
 On macOS, run PokiTests including VoiceFastTurnTests, VoiceScreenWindowTests and VoiceModelTests. On a device, check both orientations, denied capture, Stop Sharing during a pending read, locking, action pause, a new call without sharing and cancellation during a wait. Validate a real connector separately from the simulated MCP client.
+
+## Personal commands and WeChat lookup
+
+The home page has shortcuts for live voice and **WeChat names**. The same name editor is available under Settings. This is an on-device preference for Chinese owner requests in chat or voice. It does not import Contacts, infer relationships from private messages, or expose a new external MCP tool. Names are stored in this app's local preferences. A matching search name may appear in a model request, a screenshot, WeChat, or task history. Removing a preference cannot erase earlier copies.
+
+1. Give the intended individual a distinct WeChat remark. Enter the exact chat title in the matching row, including emoji and spaces. Each row describes one person. The default terms are search suggestions and are never evidence of a person's identity.
+2. Say “打开微信给老婆发消息”. The phone tool guides the model through WeChat search and checks numbered targets. Without a saved name it tries the requested label and up to two related labels, including “女朋友”. If needed, say “备注是小满” to clarify the name for the current lookup. Only the settings editor saves a name.
+3. If no body was provided, give one with “就说明天见”. Include “先别发送” to keep a draft. The local lookup requires a matching title and an explicit name before composing. An unconfirmed recipient, multiple contacts, stale results, or an unreadable text field can stop the task. A send requires the typed draft to appear in the current input and a separate numbered send button. Existing approvals still apply. No automatic retry follows a send attempt.
+4. Test negation, a corrected shortcut (“打开时钟，不对，改成计算器”), a quoted command, and a two-step request. Normal model processing handles compound tasks. A search on a particular WeChat version depends on its accessible controls. Test both light and dark mode, real screen changes and network interruptions with a test account before relying on it.
+
+## Predictive speech evaluation
+
+[Earlybird-29M](https://huggingface.co/sahilmahendrakar/Earlybird-29M) is an English ASR model with a custom 4-bit loader. The app does not embed its weights or route Chinese speech through it. The ChatGPT transcript handler accepts optional whole-hypothesis replacement and confidence fields when supplied. Low-confidence hypotheses cannot start a speculative screen read. Rewrites can revoke it. Normal providers may omit these fields. Voice navigation requires a final owner utterance, and explicit stop phrases can still interrupt a task.
+
+The optional offline evaluation uses 12 synthetic English phrases. It requires FFmpeg with flite, CPU PyTorch, Transformers and SoundFile. The script checks the reference loader and weights by SHA-256. No phone, user recordings or account are involved.
+
+```sh
+hf download sahilmahendrakar/Earlybird-29M --revision b24d6bd6b92ab2a0ef31e438b775662d495c0860 --local-dir /tmp/earlybird-model
+python3 native/ios-app/scripts/benchmark-earlybird.py /tmp/earlybird-model > earlybird-results.json
+```
+
+Run PersonalCommandTests, VoiceFastTurnTests, VoiceScreenWindowTests, VoiceUtteranceGoalTests and VoiceModelTests in the iOS test host. Test with and without a saved remark, including duplicate names and a failed read before sending.

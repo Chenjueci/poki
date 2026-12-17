@@ -1,7 +1,7 @@
 import Foundation
 import PokiCore
 
-fileprivate enum VoiceTextNormalizer {
+enum VoiceTextNormalizer {
     static func toSimplified(_ text: String) -> String {
         guard text.unicodeScalars.contains(where: { $0.value > 0x7F }) else { return text }
         return text.applyingTransform(StringTransform("Traditional-Simplified"), reverse: false) ?? text
@@ -317,6 +317,8 @@ enum VoiceAppIdentity {
     private static let aliases: [(canonical: String, names: [String])] = [
         ("com.apple.mobilenotes", ["com.apple.mobilenotes", "备忘录", "備忘錄", "notes", "mobilenotes"]),
         ("com.tencent.xin", ["com.tencent.xin", "微信", "wechat"]),
+        ("com.apple.calculator", ["com.apple.calculator", "计算器", "计算机", "calculator"]),
+        ("com.apple.mobiletimer", ["com.apple.mobiletimer", "时钟", "clock"]),
         ("com.apple.preferences", ["com.apple.preferences", "设置", "設定", "设定", "settings", "preferences"]),
         ("com.apple.reminders", ["com.apple.reminders", "提醒事项", "提醒事項", "reminders"]),
         ("com.apple.mobilesms", ["com.apple.mobilesms", "信息", "訊息", "讯息", "短信", "messages", "sms"]),
@@ -1068,6 +1070,7 @@ enum VoiceTaskRelationClassifier {
         "type", "enter", "write", "insert",
     ]
     private static let forbidSendCues = [
+        "先别点发送", "先别按发送", "不用发出去", "只写草稿", "只写不发", "只起草", "等我确认再发", "等我说了再发", "写好先给我看",
         "先别发", "先别发送", "别发", "别发送", "不要发", "不要发送", "先不发", "不发送", "先不发送",
         "先别传送", "别传送", "不要传送", "先不传送", "暂不传送",
         "先不要发", "暂时不发", "暂不发", "千万别发", "千万不要发", "别发出", "不要发出", "不发出", "不发出去",
@@ -1106,7 +1109,7 @@ enum VoiceTaskRelationClassifier {
         "change it to", "change to", "make it", "update to", "update it to", "actually", "instead of", "fix it to", "correction",
     ]
     private static let supplementCues = [
-        "再加", "加上", "补上", "补充", "顺便加", "另外加", "也写上",
+        "再加", "加上", "补上", "补充", "顺便加", "另外加", "也写上", "再补一句", "再写一句", "后面加", "最后加", "就说", "内容是",
         "also add", "add to it", "and also", "append ",
     ]
     private static let launchPrefixes = [
@@ -1119,7 +1122,8 @@ enum VoiceTaskRelationClassifier {
         let clauses = splitClauses(unquoted)
         let isLiteralStopDictation = (containsAny(unquoted, dictationVerbs) || unquoted.contains("把停字"))
             && (normalized.contains("停") || normalized.contains("stop"))
-        return (unquoted, clauses, !isLiteralStopDictation && isStandaloneStop(clauses: clauses, normalized: unquoted))
+        let cancelled = VoiceBehaviorClassifier.classify(text: trimmed) == .cancelTask
+        return (unquoted, clauses, !isLiteralStopDictation && (cancelled || isStandaloneStop(clauses: clauses, normalized: unquoted)))
     }
 
     static func isStopUtterance(_ text: String) -> Bool {
@@ -1201,7 +1205,8 @@ enum VoiceTaskRelationClassifier {
             )
         }
 
-        let allowsSendCue = !forbidsSendCue && clauses.contains(where: isAllowSendClause)
+        let question = trimmed.contains("?") || trimmed.contains("？") || unquoted.hasSuffix("吗") || unquoted.hasSuffix("么")
+        let allowsSendCue = !question && !forbidsSendCue && clauses.contains(where: isAllowSendClause)
         let newTask = VoiceUtteranceAssessment(relation: .independentNewTask, revision: 1, forbidsSend: forbidsSendCue, allowsSend: allowsSendCue)
 
         if let active = activeGoal, !active.stopped {
@@ -1238,7 +1243,7 @@ enum VoiceTaskRelationClassifier {
             let hasContentRevision = containsAny(unquoted, reviseCues)
                 || containsAny(unquoted, supplementCues)
                 || (mentionedApp != nil && mentionedApp == active.targetApp && containsAny(unquoted, dictationVerbs))
-            if hasContentRevision || forbidsSendCue || allowsSendCue {
+            if hasContentRevision || forbidsSendCue || allowsSendCue || (question && active.forbidsSend && clauses.contains(where: isAllowSendClause)) {
                 return VoiceUtteranceAssessment(
                     relation: .supplementOrRevise, goalID: active.id, revision: active.revision + 1, baseRevision: active.revision,
                     replacementScope: hasContentRevision ? .contentAndConstraints : .constraintsOnly,
@@ -1388,7 +1393,8 @@ enum VoiceExecutionGate {
         goal: VoiceGoal,
         currentSession: Int,
         partialUtterance: VoicePartialUtterance? = nil,
-        pendingApprovalReason: String? = nil
+        pendingApprovalReason: String? = nil,
+        contactLookup: WeChatLookup? = nil
     ) -> VoiceExecutionDecision {
         func deny(_ code: VoiceExecutionDecision.DenialCode, _ reason: String) -> VoiceExecutionDecision {
             .deny(reason: reason, code: code, goalID: goal.id, revision: goal.revision)
@@ -1401,6 +1407,10 @@ enum VoiceExecutionGate {
             return deny(.goalStopped, "Blocked: goal \(goal.id) was stopped by the user. Do not tap, write, or continue.")
         }
         if proposal.isReadOnly { return .allow(goalID: goal.id, revision: goal.revision) }
+        if PersonalCommands.observationOnly(goal.latestUtterance) ||
+            (partialUtterance.map { PersonalCommands.observationOnly($0.text) } ?? false) {
+            return deny(.forbiddenByConstraint, "No phone input. Answer the question or clarify which action the owner wants.")
+        }
         if let pendingApprovalReason {
             return deny(.awaitingOnDeviceApproval, "Blocked: waiting for the owner's on-device confirmation (\(pendingApprovalReason)). Spoken confirmation cannot approve or retry this step.")
         }
@@ -1412,7 +1422,16 @@ enum VoiceExecutionGate {
             if risk != .lowRiskPreparation { return denyIncompleteUtterance(risk: risk, goal: goal) }
         }
         if goal.awaitingCompletion, risk != .lowRiskPreparation {
-            return denyIncompleteUtterance(risk: risk, goal: goal)
+            // A finished "message my wife" requests a contact lookup but supplies
+            // no body. Only a checked search step may proceed while waiting.
+            guard risk == .mutationRequiringCompletion, !proposal.awaitingUtteranceTranscript,
+                  goal.targetApp == "com.tencent.xin", goal.observedScreen.app == goal.targetApp,
+                  var lookup = contactLookup, !lookup.hasMessage, lookup.stage != .chat,
+                  lookup.stage != .launch, lookup.stage != .ambiguous, proposal.toolName == "do",
+                  !proposal.attemptsSendOrCommit(using: goal.observedScreen, targetApp: goal.targetApp),
+                  lookup.refusal(tool: proposal.toolName, arguments: proposal.rawArguments) == nil else {
+                return denyIncompleteUtterance(risk: risk, goal: goal)
+            }
         }
         if let proposedRevision = proposal.goalRevision, proposedRevision < goal.minimumAllowedRevision {
             return deny(.staleRevision, "Blocked: goal \(goal.id) moved to r\(goal.revision). Do not run steps from r\(proposedRevision).")
@@ -1784,7 +1803,7 @@ struct VoiceGoalTracker: Equatable, Sendable {
         return (provisional.id, provisional.revision, provisional.source, false)
     }
 
-    mutating func admit(_ proposal: VoiceToolProposal, session: Int) -> VoiceExecutionDecision {
+    mutating func admit(_ proposal: VoiceToolProposal, session: Int, contactLookup: WeChatLookup? = nil) -> VoiceExecutionDecision {
         let targetGoal: VoiceGoal
         if let goalID = proposal.goalID, let existing = goal(for: goalID) {
             targetGoal = existing
@@ -1813,7 +1832,8 @@ struct VoiceGoalTracker: Equatable, Sendable {
             goal: targetGoal,
             currentSession: session,
             partialUtterance: partial,
-            pendingApprovalReason: pendingOnDeviceApprovalReason
+            pendingApprovalReason: pendingOnDeviceApprovalReason,
+            contactLookup: contactLookup
         )
         guard case .allow(let goalID, let revision) = decision else { return decision }
 

@@ -981,6 +981,8 @@ final class VoiceModel {
     private var activeCodexPartialItemID: String?
     private var nextCodexPartialNumber = 0
     private var fastTurn = VoiceFastTurn()
+    private var contactLookup: WeChatLookup?
+    var contactStage: WeChatLookup.Stage? { contactLookup?.stage }
     private let prepareGlance: @MainActor (VoiceGlance) async -> Void
     private var navigationTask: Task<Void, Never>?
     private var navigationOperation: PhoneOperationCancellation?
@@ -999,10 +1001,11 @@ final class VoiceModel {
         #endif
     }
 
-    private func receiveVoicePrefix(_ delta: String, item: String) {
+    private func receiveVoicePrefix(_ delta: String, item: String, replacing: Bool, confidence: Double?) {
         guard !phoneActionsPaused, ready, holdingMicrophone else { return }
         let stopping = fastTurn.stopRequested
-        let wantsGlance = fastTurn.append(delta, itemID: item)
+        let wantsGlance = fastTurn.append(delta, itemID: item, replacing: replacing, confidence: confidence)
+        if fastTurn.discardPreparation { clearVoiceGlance() }
         if !stopping, fastTurn.stopRequested {
             cancelNavigation()
             clearVoiceGlance()
@@ -1885,6 +1888,7 @@ final class VoiceModel {
         cancelNavigation()
         clearVoiceGlance()
         fastTurn = VoiceFastTurn()
+        contactLookup = nil
         if usesCodexLive {
             for operation in livePhoneOperations.values { operation.cancel() }
             codex.stop()
@@ -2549,8 +2553,9 @@ final class VoiceModel {
                     itemID = (params["itemId"] as? String) ?? "codex-partial-\(number)-\(nextCodexPartialNumber)"
                     activeCodexPartialItemID = itemID
                 }
-                receiveVoicePrefix(delta, item: itemID)
-                goalTracker.ingestPartialUtterance(text: delta, itemID: itemID, source: defaultUtteranceSource, replace: false)
+                let replacing = params["replace"] as? Bool == true
+                receiveVoicePrefix(delta, item: itemID, replacing: replacing, confidence: params["confidence"] as? Double)
+                goalTracker.ingestPartialUtterance(text: delta, itemID: itemID, source: defaultUtteranceSource, replace: replacing)
             }
         case "thread/realtime/transcript/done":
             guard let role = params["role"] as? String else { return }
@@ -3673,7 +3678,7 @@ final class VoiceModel {
             call: codexCall, goalID: binding.goalID, goalRevision: binding.revision,
             source: binding.source, awaitingUtteranceTranscript: binding.awaitingTranscript
         )
-        switch goalTracker.admit(proposal, session: number) {
+        switch goalTracker.admit(proposal, session: number, contactLookup: contactLookup) {
         case .allow:
             break
         case .deny(let reason, let code, let goalID, let revision):
@@ -3854,7 +3859,7 @@ final class VoiceModel {
             source: call.utteranceSource ?? defaultUtteranceSource,
             awaitingUtteranceTranscript: awaitingUtteranceTranscript
         )
-        switch goalTracker.admit(proposal, session: session) {
+        switch goalTracker.admit(proposal, session: session, contactLookup: contactLookup) {
         case .allow(let goalID, let revision):
             call.goalID = goalID
             call.receiptGoalID = goalID.rawValue
@@ -4466,7 +4471,7 @@ final class VoiceModel {
             source: binding.source,
             awaitingUtteranceTranscript: binding.awaitingTranscript
         )
-        switch goalTracker.admit(proposal, session: number) {
+        switch goalTracker.admit(proposal, session: number, contactLookup: contactLookup) {
         case .allow:
             break
         case .deny(let reason, let code, let goalID, let revision):
@@ -4675,10 +4680,22 @@ final class VoiceModel {
             log.add("voice", "tool refused during media questions")
             return VoicePhoneResult(text: Self.mediaToolRefusal, failed: true, screen: nil)
         }
-        if let phoneToolResult {
-            return await phoneToolResult(name, arguments, cancellation)
+        if let reason = contactLookup?.refusal(tool: name, arguments: arguments) {
+            return VoicePhoneResult(text: reason, failed: true, screen: nil)
         }
-        return VoicePhoneResult(await phoneTool(name, arguments, cancellation))
+        let lookupID = contactLookup?.id
+        var answer: VoicePhoneResult
+        if let phoneToolResult {
+            answer = await phoneToolResult(name, arguments, cancellation)
+        } else {
+            answer = VoicePhoneResult(await phoneTool(name, arguments, cancellation))
+        }
+        if let lookupID, lookupID == contactLookup?.id, cancellation?.isCancelled != true {
+            let unusable = answer.failed || answer.screenshotIsStale || answer.waitingForOwner
+            contactLookup?.observe(answer.text, failed: unusable)
+            if !unusable, let note = contactLookup?.instruction { answer.text = note + "\n" + answer.text }
+        }
+        return answer
     }
 
     private func refuseMediaTool(_ call: VoiceCall) {
@@ -5408,6 +5425,14 @@ final class VoiceModel {
             source: source,
             at: time.now()
         )
+        if source == .ownerMicrophone {
+            if record.relation == .stop {
+                contactLookup = nil
+            } else if record.relation != .chitchat, record.relation != .continueTask,
+                      contactLookup?.supplement(trimmed) != true {
+                contactLookup = WeChatLookup(trimmed, defaults: storage.defaults)
+            }
+        }
         let goalLabel = record.goalID.map { "\($0) r\(record.revision ?? 1)" } ?? "none"
         log.add("voice", "utterance [\(record.source.rawValue)] relation=\(record.relation.rawValue) goal=\(goalLabel) scope=\(record.replacementScope.rawValue) fresh=\(record.needsFreshEvidence)")
         if record.relation == .stop, usesCodexLive { (codex as? CodexVoice)?.stopScreenShare() }

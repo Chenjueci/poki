@@ -180,6 +180,9 @@ struct ChatView: View {
             // touched, so a new conversation brings it back on the same animation.
             HomePage(home: home, writing: writing || composerSettingsPresented, rise: flightRise, sessionStore: sessionStore, shortcutStore: shortcutStore,
                      pick: { model.prepareForTask(); chat.setDraftActivity(true); draft.wrappedValue = $0; writing = true }) {
+                if home, !writing, !composerSettingsPresented, !busy, !voice.isOn, !bare, homeHint == nil, update == nil {
+                    LiveHomeActions(defaults: model.storage.defaults, start: openVoice)
+                }
                 if home, let update { UpdatePill(version: update, open: openUpdates) }
                 if home, let hint = homeHint {
                     SetupHintLine(hint: hint, openSetupStep: openSetupStep, openSetup: openSetup, openModel: openModel,
@@ -205,6 +208,7 @@ struct ChatView: View {
         .bottomBar(softEdge: true) {
             if !bare { VStack(spacing: 8) {
                 asks
+                if busy, let stage = chat.contactStage { ContactProgress(stage: stage) }
                 if chat.waitingForSplitView {
                     Label(ActivityWords.local("Waiting for Split View"), systemImage: "rectangle.split.2x1")
                         .font(.allo(.footnote)).foregroundStyle(.secondary)

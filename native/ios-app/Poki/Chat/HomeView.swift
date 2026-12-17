@@ -531,7 +531,7 @@ struct HomePage<Footer: View>: View {
             let inset = max(24, min(112, geometry.size.height * 0.29 - 72))
             // A regular-height greeting fits without a vertical scroll view. Keeping the same
             // layout as the keyboard opens avoids scroll corrections while the composer expands.
-            if typeSize.isAccessibilitySize || verticalSizeClass == .compact {
+            if typeSize.isAccessibilitySize || verticalSizeClass == .compact || geometry.size.height < 500 {
                 ScrollView {
                     content(inset: inset, height: geometry.size.height, scrolls: true)
                 }

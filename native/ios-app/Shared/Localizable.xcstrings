@@ -1,6 +1,294 @@
 {
   "sourceLanguage": "en",
   "strings": {
+    "Talk live": {
+      "localizations": {
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "实时对话"
+          }
+        },
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "即時對話"
+          }
+        }
+      }
+    },
+    "WeChat names": {
+      "localizations": {
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "微信称呼"
+          }
+        },
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "微信稱呼"
+          }
+        }
+      }
+    },
+    "Use the names you say at home": {
+      "localizations": {
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "用你平时的称呼"
+          }
+        },
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "用平常的稱呼就好"
+          }
+        }
+      }
+    },
+    "For example, say “打开微信给老婆发消息”. Poki will look for her WeChat name and ask what to write.": {
+      "localizations": {
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "试试说“打开微信给老婆发消息”。Poki 会先找人，再问你要发什么。"
+          }
+        },
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "試試說「打開微信給老婆發訊息」。Poki 會先找人，再問你要傳什麼。"
+          }
+        }
+      }
+    },
+    "Search by relationship": {
+      "localizations": {
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "按称呼搜索"
+          }
+        },
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "按稱呼搜尋"
+          }
+        }
+      }
+    },
+    "Chinese voice and chat": {
+      "localizations": {
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "中文语音和文字聊天"
+          }
+        },
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "中文語音和文字聊天"
+          }
+        }
+      }
+    },
+    "Saved on this iPhone. Only a matching request uses the saved name. It may appear in WeChat searches, model requests and chat history. No address book access is required.": {
+      "localizations": {
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "备注保存在这台 iPhone 上，只有匹配的请求会用到它。备注可能出现在微信搜索、模型请求和聊天记录中。无需读取通讯录。"
+          }
+        },
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "備註儲存在這台 iPhone，只有符合的請求會用到。備註可能出現在微信搜尋、模型請求和聊天記錄中。不需要取用通訊錄。"
+          }
+        }
+      }
+    },
+    "Exact WeChat remark": {
+      "localizations": {
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "输入完整的微信备注名"
+          }
+        },
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "輸入完整的微信備註名稱"
+          }
+        }
+      }
+    },
+    "One person for these names": {
+      "localizations": {
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "这些称呼指向同一个人"
+          }
+        },
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "這些稱呼指向同一個人"
+          }
+        }
+      }
+    },
+    "Copy the exact name from the chat title, including spaces and emoji. Use a unique remark of up to 40 characters.": {
+      "localizations": {
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "请填写与微信聊天页标题完全一致的备注，包括空格和表情。请使用唯一的备注，最多 40 个字符。"
+          }
+        },
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "請填寫與微信聊天頁標題完全一致的備註，包含空格和表情。請使用不重複的備註，最多 40 個字元。"
+          }
+        }
+      }
+    },
+    "Remove saved name": {
+      "localizations": {
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "清除备注"
+          }
+        },
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "清除備註"
+          }
+        }
+      }
+    },
+    "Remove saved name?": {
+      "localizations": {
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "清除已保存的备注？"
+          }
+        },
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "清除已儲存的備註？"
+          }
+        }
+      }
+    },
+    "WeChat contact": {
+      "localizations": {
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "微信联系人"
+          }
+        },
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "微信聯絡人"
+          }
+        }
+      }
+    },
+    "Opening WeChat": {
+      "localizations": {
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "正在打开微信"
+          }
+        },
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "正在打開微信"
+          }
+        }
+      }
+    },
+    "Finding the contact": {
+      "localizations": {
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "正在查找联系人"
+          }
+        },
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "正在尋找聯絡人"
+          }
+        }
+      }
+    },
+    "Checking the contact": {
+      "localizations": {
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "正在核对联系人"
+          }
+        },
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "正在核對聯絡人"
+          }
+        }
+      }
+    },
+    "Chat title matched": {
+      "localizations": {
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "聊天页标题已匹配"
+          }
+        },
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "聊天頁標題已符合"
+          }
+        }
+      }
+    },
+    "Check the WeChat name": {
+      "localizations": {
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "请确认微信备注"
+          }
+        },
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "請確認微信備註"
+          }
+        }
+      }
+    },
     "Share Screen": {
       "localizations": {
         "zh-Hans": {

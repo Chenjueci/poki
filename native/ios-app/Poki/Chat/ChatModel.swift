@@ -366,6 +366,8 @@ final class ChatModel {
     /// Bundle IDs returned by `find_app` during the current task, allowed as option app icons.
     private var taskFoundApps: Set<String> = []
     private var taskRequest = ""
+    private var contactLookup: WeChatLookup?
+    var contactStage: WeChatLookup.Stage? { contactLookup?.stage }
     private enum ToolRoute { case app, web }
     private var toolRoute: ToolRoute?
     private var usesSplitView = false
@@ -847,6 +849,9 @@ final class ChatModel {
         taskRequestID = you.id
         taskApp = nil
         taskApps = TaskApps(); taskRequest = linkedTask ?? text; toolRoute = nil
+        // Only an owner's chat request can select a private contact binding.
+        contactLookup = kind == .poki && !inSplitView && thumbnails.isEmpty && documents.isEmpty
+            ? WeChatLookup(text, defaults: app.storage.defaults) : nil
         let taskAsks = asks && asking && !inSplitView
         self.taskAsks = taskAsks
         secretQuestionRefusals = 0
@@ -859,7 +864,7 @@ final class ChatModel {
                                                    includeMemoryAttribution: !SkillStore.shared.notes.isEmpty,
                                                    includeCountedScroll: countedScroll != nil,
                                                    includeCountedScrollReply: kind == .poki && countedScroll != nil)
-            let instructions = [context.text, restoredContext, continuation].compactMap { $0 }.joined(separator: "\n\n")
+            let instructions = [context.text, restoredContext, continuation, contactLookup?.instruction].compactMap { $0 }.joined(separator: "\n\n")
             // Another model starts a new conversation on the model's side; the chat on screen stays.
             if client?.signature != "\(provider.rawValue)/\(model)" {
                 client = provider == .openai ? OpenAIClient(key: key, model: model) : AnthropicClient(key: key, model: model)
@@ -1007,7 +1012,7 @@ final class ChatModel {
             loop.connectorTools = splitSession != nil ? [] : ConnectorTools.tools(mentioned: mentioned) { [weak self] connector, summary, always in
                 await self?.app.clearConnectorStep(connector: connector, summary: summary, always: always) ?? false
             }
-            let instructions = [context.text, restoredContext, prepared.continuation,
+            let instructions = [context.text, restoredContext, prepared.continuation, contactLookup?.instruction,
                                 turnLimit == LongTask.extended ? LongTask.instructions : nil,
                                 Harness.connectorInstructions(loop.connectorTools.isEmpty ? [] : MCPConnectors.shared.connected.map(\.name))].compactMap { $0 }.joined(separator: "\n\n")
             let outcome = await loop.run(prepared.message.isEmpty ? Self.picturesOnly : prepared.message,
@@ -1823,7 +1828,10 @@ final class ChatModel {
             } else {
                 phoneArguments = call.arguments
             }
-            let response = await app.runTool(call.name, arguments: phoneArguments, localSession: splitViewSession,
+            if let reason = contactLookup?.refusal(tool: call.name, arguments: phoneArguments) {
+                return PokiCore.ToolAnswer(text: reason, jpeg: nil, isError: true)
+            }
+            var response = await app.runTool(call.name, arguments: phoneArguments, localSession: splitViewSession,
                                              expectedApps: expectedSplitViewApps, localTask: localTask,
                                              offeredMemoryIDs: Set(offeredMemories.map(\.id))) { [weak self, notesByAction] index, step, skill in
                 guard let self, self.runToken == taskToken, !self.stopAsked, notesByAction.indices.contains(index) else { return }
@@ -1832,6 +1840,11 @@ final class ChatModel {
                 self.recordMemoryUse(ids, skill: skill)
             }
             guard taskToken == runToken else { return response }
+            if contactLookup != nil {
+                let unusable = response.isError || response.waitingForOwner || response.splitViewNeedsRead
+                contactLookup?.observe(response.text, failed: unusable)
+                if !unusable, let note = contactLookup?.instruction { response = response.withContactHint(note) }
+            }
             messageScreen = response.isError || response.waitingForOwner ? nil : response.numberedScreen
             messagePane = response.splitView?.side ?? lastSplitViewSide
             if call.name == "do", !scrolls.isEmpty || (messageScroll?.started == true && !actions.isEmpty) {
@@ -1877,6 +1890,7 @@ final class ChatModel {
         AppLog.shared.add("chat", "asked the owner (\(question.options.count) options)")
         let answer = await withCheckedContinuation { questionAnswer = $0 }
         guard let answer else { return PokiCore.ToolAnswer(text: Harness.questionStopped, jpeg: nil, isError: true) }
+        _ = contactLookup?.supplement(answer.text)
         return PokiCore.ToolAnswer(text: Harness.answered(answer.text, picked: answer.picked), jpeg: nil, isError: false)
     }
 
@@ -2575,4 +2589,14 @@ enum Haptics {
     static func sent() { UIImpactFeedbackGenerator(style: .light).impactOccurred() }
     static func received() { UIImpactFeedbackGenerator(style: .soft).impactOccurred(intensity: 0.6) }
     static func done() { UINotificationFeedbackGenerator().notificationOccurred(.success) }
+}
+
+private extension PokiCore.ToolAnswer {
+    func withContactHint(_ note: String) -> Self {
+        .init(text: note + "\n" + text, jpeg: jpeg, isError: isError, splitView: splitView,
+              splitViewNeedsRead: splitViewNeedsRead, screen: screen, waitingForOwner: waitingForOwner,
+              automationAuthorizationDeclined: automationAuthorizationDeclined, manualUnlockRequired: manualUnlockRequired,
+              replayedSkills: replayedSkills, numberedScreen: numberedScreen, offeredMemories: offeredMemories,
+              readApp: readApp)
+    }
 }

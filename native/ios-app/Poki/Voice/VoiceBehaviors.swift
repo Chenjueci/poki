@@ -157,6 +157,15 @@ enum VoiceBehaviorClassifier {
         if matchesExact(utterance, in: pausePhrases) { return .pauseActions }
         if matchesExact(utterance, in: resumePhrases) { return .resumeActions }
         if matchesExact(utterance, in: progressPhrases) { return .progressQuery }
+        let request = PersonalCommands.request(cleaned)
+        if quietPhrases.contains(request) || ["别说话继续做", "别说话，继续做", "安静执行", "别出声"].contains(request) { return .quietOnly }
+        if pausePhrases.contains(request) || ["先别动", "先等一下", "等我一下", "先暂停操作", "先别操作"].contains(request) { return .pauseActions }
+        if resumePhrases.contains(request) || ["接着刚才的做", "接着做完", "继续刚才的任务"].contains(request) { return .resumeActions }
+        if progressPhrases.contains(request) || ["现在做到哪一步了", "进度如何", "汇报一下进度"].contains(request) { return .progressQuery }
+        if cancelPhrases.contains(request) || ["算了", "取消任务", "取消刚才的操作", "不做了", "停止任务", "不用继续了"].contains(request) { return .cancelTask }
+        if let comma = request.lastIndex(where: { "，,".contains($0) }),
+           ["算了", "算了吧", "取消", "不用了", "别做了"].contains(String(request[request.index(after: comma)...])),
+           VoiceNavigation.simple(String(request[..<comma])) != nil { return .cancelTask }
         return .command
     }
 

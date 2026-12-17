@@ -11,6 +11,7 @@ struct VoiceLiveControls: View {
     var body: some View {
         let selected = share.owner == call
         VStack(alignment: .leading, spacing: 4) {
+            if let stage = voice.contactStage { ContactProgress(stage: stage) }
             ViewThatFits(in: .horizontal) {
                 HStack(spacing: 8) { actions(selected) }.fixedSize(horizontal: true, vertical: false)
                 VStack(alignment: .leading, spacing: 4) { actions(selected) }

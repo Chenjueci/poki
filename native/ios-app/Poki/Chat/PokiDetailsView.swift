@@ -27,6 +27,7 @@ struct PokiDetailsView: View {
     /// Bumped when the chosen model changes, so the Models row's value redraws (ModelKeys is not observable).
     @State private var modelVersion = 0
 
+    @State private var showingContactNames = false
     private var isSample: Bool { UserDefaults.standard.bool(forKey: "pokiDetailsSample") }
     private static let lastRow = "details.lastRow"
 
@@ -95,6 +96,11 @@ struct PokiDetailsView: View {
                         SettingsRow(title: "Dictation & Mute", symbol: "mic")
                     }
                     .accessibilityIdentifier("details.voice")
+                    Button { showingContactNames = true } label: {
+                        SettingsRow(title: "WeChat names", symbol: "person.2.fill")
+                    }
+                    .accessibilityIdentifier("details.wechatNames")
+                    .sheet(isPresented: $showingContactNames) { ContactShortcuts(defaults: model.storage.defaults) }
                 } header: {
                     Group {
                         SettingsHeader("How Poki Works")
