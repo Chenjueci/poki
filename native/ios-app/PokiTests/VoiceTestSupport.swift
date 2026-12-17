@@ -218,6 +218,8 @@ final class FakeConnection: VoiceConnection, @unchecked Sendable {
     var shouldSend: (([String: Any]) -> Bool)?
     var acknowledgesImages = true
     @MainActor var openingCaptureRunning: Bool? = true
+    @MainActor private(set) var preparedLocalOffer = false
+    @MainActor func prepareLocalOffer() { preparedLocalOffer = true }
     @MainActor private(set) var transportOpened = false
     @MainActor private(set) var attachedOpeningCapture: OpeningVoiceCapture?
     @MainActor var openingAudio: OpeningAudioProbe?

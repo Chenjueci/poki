@@ -113,6 +113,134 @@
         }
       }
     },
+    "On-device shortcut": {
+      "localizations": {
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "本机快捷操作"
+          }
+        },
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "本機快捷操作"
+          }
+        }
+      }
+    },
+    "Model request": {
+      "localizations": {
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "模型请求"
+          }
+        },
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "模型請求"
+          }
+        }
+      }
+    },
+    "Mic activity to transcript (estimated) %lld ms": {
+      "localizations": {
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "麦克风检测到声音至转写完成（估计）%lld 毫秒"
+          }
+        },
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "麥克風偵測到聲音至轉寫完成（估計）%lld 毫秒"
+          }
+        }
+      }
+    },
+    "Transcript to tool %lld ms": {
+      "localizations": {
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "转写完成至调用工具 %lld 毫秒"
+          }
+        },
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "轉寫完成至呼叫工具 %lld 毫秒"
+          }
+        }
+      }
+    },
+    "Checks before input %lld ms": {
+      "localizations": {
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "执行前准备和检查 %lld 毫秒"
+          }
+        },
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "執行前準備和檢查 %lld 毫秒"
+          }
+        }
+      }
+    },
+    "First input to tool result %lld ms": {
+      "localizations": {
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "首次发出操作至工具返回 %lld 毫秒"
+          }
+        },
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "首次發出操作至工具回傳 %lld 毫秒"
+          }
+        }
+      }
+    },
+    "Timing shows an input attempt. Check the screen for the outcome.": {
+      "localizations": {
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "计时记录首次尝试，操作结果以屏幕为准。"
+          }
+        },
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "計時記錄首次嘗試，操作結果以螢幕為準。"
+          }
+        }
+      }
+    },
+    "Transcript to first input %lld ms": {
+      "localizations": {
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "转写完成至首次操作 %lld 毫秒"
+          }
+        },
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "轉寫完成至首次操作 %lld 毫秒"
+          }
+        }
+      }
+    },
     "Talk live": {
       "localizations": {
         "zh-Hans": {

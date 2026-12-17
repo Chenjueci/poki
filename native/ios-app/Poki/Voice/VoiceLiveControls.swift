@@ -55,6 +55,27 @@ struct VoiceLiveControls: View {
             } message: {
                 Text("For this call, the microphone and any active screen sharing can stay on during silence in the background. The next call resets to 1 minute.")
             }
+            if let sample = voice.firstInputLatency {
+                DisclosureGroup {
+                    VStack(alignment: .leading, spacing: 3) {
+                        if sample.local { Text("On-device shortcut") }
+                        else { Text("Model request") }
+                        if let estimate = sample.signalToFinal {
+                            Text("Mic activity to transcript (estimated) \(estimate) ms")
+                        }
+                        Text("Transcript to tool \(sample.finalToTool) ms")
+                        Text("Checks before input \(sample.toolToInput) ms")
+                        Text("First input to tool result \(sample.inputToResult) ms")
+                        Text("Timing shows an input attempt. Check the screen for the outcome.")
+                            .foregroundStyle(.secondary)
+                    }
+                    .frame(maxWidth: .infinity, alignment: .leading)
+                } label: {
+                    Label("Transcript to first input \(sample.finalToInput) ms", systemImage: "speedometer")
+                }
+                .font(.footnote.monospacedDigit())
+                .accessibilityIdentifier("composer.talk.firstInputTiming")
+            }
             if share.failed {
                 Text("Screen sharing unavailable. Voice is still on.")
                     .font(.footnote).foregroundStyle(.secondary)

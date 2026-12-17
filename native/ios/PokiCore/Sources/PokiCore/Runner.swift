@@ -505,6 +505,7 @@ public final class Runner: @unchecked Sendable {
                     throw RunnerError(message: "The user cancelled the task. This request was not sent.", delivery: .notSent)
                 }
                 let payload = body?.data()
+                if sendsInput { VoiceInputTrace.current?.submitted() }
                 return try await transport.send(method: method, url: target, body: payload, timeout: timeout)
             }
         } catch let error as RunnerError {
@@ -549,6 +550,7 @@ public final class Runner: @unchecked Sendable {
         }
         // Only the response that won the deadline race can attribute an input.
         if sendsInput, now() <= receiptDeadline {
+            VoiceInputTrace.current?.acknowledged()
             await confirmInput()
         }
         return value

@@ -1,9 +1,33 @@
 import Foundation
+import PokiCore
 
 /// Whole, owner-spoken utterances only. The scroll direction describes the
 /// content the user wants to see, so the finger moves in the opposite direction.
 enum VoiceNavigation: Equatable, Sendable {
-    case home, down, up, calculator, clock
+    case home, down, up, launch(VoiceLaunchApp)
+
+    static let calculator = Self.launch(.calculator)
+    static let clock = Self.launch(.clock)
+
+    private static let appNames: [String: VoiceLaunchApp] = [
+        "计算器": .calculator, "计算机": .calculator, "calculator": .calculator,
+        "时钟": .clock, "clock": .clock, "微信": .weChat, "wechat": .weChat,
+        "备忘录": .notes, "notes": .notes, "日历": .calendar, "行事历": .calendar, "calendar": .calendar,
+        "提醒事项": .reminders, "reminders": .reminders, "safari": .safari, "safari浏览器": .safari,
+        "设置": .settings, "设定": .settings, "settings": .settings
+    ]
+
+    // An exact app name must consume the entire remainder. Never extract
+    // a prefix from a request to message a contact, search, or edit data.
+    private static func launchTarget(_ key: String) -> VoiceLaunchApp? {
+        if key.hasPrefix("把"), key.hasSuffix("打开") {
+            return appNames[String(key.dropFirst().dropLast(2))]
+        }
+        for prefix in ["打开一下", "打开", "启动", "切到", "open the ", "open "] where key.hasPrefix(prefix) {
+            return appNames[String(key.dropFirst(prefix.count))]
+        }
+        return nil
+    }
 
     init?(_ transcript: String) {
         guard transcript.utf8.count < 384 else { return nil }
@@ -14,12 +38,10 @@ enum VoiceNavigation: Equatable, Sendable {
 
     static func simple(_ key: String) -> Self? {
         switch key {
-        case "打开计算器", "打开计算机", "把计算器打开", "启动计算器", "切到计算器", "打开一下计算器", "open calculator", "open the calculator": return .calculator
-        case "打开时钟", "把时钟打开", "启动时钟", "切到时钟", "打开一下时钟", "open clock", "open the clock": return .clock
         case "回到主屏幕", "回主屏幕", "返回主屏幕", "回到主萤幕", "回主萤幕", "返回主萤幕", "回到桌面", "返回桌面", "回桌面", "回到主屏", "go home", "go to home screen": return .home
         case "向下滚动", "往下滚动", "向下翻页", "往下翻", "向下翻", "向下翻一页", "往下翻一页", "再往下翻一页", "往下滚", "下一页", "scroll down": return .down
         case "向上滚动", "往上滚动", "向上翻页", "往上翻", "向上翻", "向上翻一页", "往上翻一页", "再往上翻一页", "往上滚", "上一页", "scroll up": return .up
-        default: return nil
+        default: return launchTarget(key).map(Self.launch)
         }
     }
 
@@ -33,7 +55,7 @@ enum VoiceNavigation: Equatable, Sendable {
             var next = parts[1]
             if next.hasPrefix("改成") || next.hasPrefix("换成") || next.hasPrefix("还是") { next.removeFirst(2) }
             if let corrected = simple(next) { return corrected }
-            if old == .calculator || old == .clock { return simple("打开" + next) }
+            if case .launch = old { return simple("打开" + next) }
         }
         for prefix in ["不要", "别", "先别"] where words.hasPrefix(prefix) {
             let parts = words.dropFirst(prefix.count).split(separator: "，", omittingEmptySubsequences: false)
@@ -44,8 +66,7 @@ enum VoiceNavigation: Equatable, Sendable {
 
     var arguments: String {
         switch self {
-        case .calculator: return #"{"actions":[{"launch":"com.apple.calculator"}]}"#
-        case .clock: return #"{"actions":[{"launch":"com.apple.mobiletimer"}]}"#
+        case .launch(let app): return #"{"actions":[{"launch":"\#(app.rawValue)"}]}"#
         case .home: return #"{"actions":[{"button":"home"}]}"#
         case .down: return #"{"actions":[{"swipe":"up"}]}"#
         case .up: return #"{"actions":[{"swipe":"down"}]}"#
@@ -68,6 +89,16 @@ struct VoiceFastTurn {
     private(set) var navigationID: UUID?
     private var modelSentInput = false
     private var recentItems: [String] = []
+    private var lastLaunch: (app: VoiceLaunchApp, at: UInt64)?
+
+    /// A launch replaces the foreground. Preparing a view of the old app can
+    /// compete for the same automation queue without helping the new screen.
+    var preparingOldApp: Bool {
+        let key = PersonalCommands.request(partial)
+        if ["打开", "打开一下", "启动", "切到", "open", "open the"].contains(key) { return true }
+        if case .launch = VoiceNavigation.simple(key) { return true }
+        return false
+    }
 
     /// Some recognizers replace the whole hypothesis. Never concatenate a
     /// replacement or use a predicted next word to authorize phone input.
@@ -116,21 +147,33 @@ struct VoiceFastTurn {
 
     mutating func noteModelInput() { modelSentInput = true }
 
-    mutating func finish(_ text: String, itemID: String?, eligible: Bool, busy: Bool = false) -> (VoiceNavigation, UUID)? {
+    mutating func finish(_ text: String, itemID: String?, eligible: Bool, busy: Bool = false,
+                         nowMS: UInt64 = DispatchTime.now().uptimeNanoseconds / 1_000_000) -> (VoiceNavigation, UUID)? {
         let duplicate = itemID.map(recentItems.contains) ?? false
         if let itemID, !duplicate {
             recentItems.append(itemID)
             if recentItems.count > 32 { recentItems.removeFirst() }
         }
         let alreadySent = modelSentInput
+        let finalOnly = itemID == nil && item == nil
         item = nil
         partial = ""
         prepared = false
         modelSentInput = false
-        guard eligible, !duplicate else { return nil }
+        guard !duplicate else { return nil }
+        guard eligible else { lastLaunch = nil; return nil }
+        let navigation = VoiceNavigation(text)
+        // Some providers repeat the final transcript without an item ID.
+        // Keep the original claim so a late model request cannot repeat it.
+        if finalOnly, case .launch(let app) = navigation, let lastLaunch,
+           app == lastLaunch.app, nowMS >= lastLaunch.at, nowMS - lastLaunch.at < 1200 {
+            return nil
+        }
+        lastLaunch = nil
         navigationID = nil
         stopRequested = false
-        guard !busy, !alreadySent, let command = VoiceNavigation(text) else { return nil }
+        guard !busy, !alreadySent, let command = navigation else { return nil }
+        if case .launch(let app) = command { lastLaunch = (app, nowMS) }
         let id = UUID()
         navigationID = id
         return (command, id)

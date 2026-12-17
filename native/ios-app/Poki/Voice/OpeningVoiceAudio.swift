@@ -191,6 +191,11 @@ final class OpeningVoiceAudio: NSObject, RTCAudioDevice, OpeningAudioController,
     private var openingConfirmed = false
     private var nonZeroTapCallbacks = 0
     private var rawMaxPeak: Float = 0
+    private var signalWindow = VoiceSignalWindow()
+
+    func estimatedSignalStart(at now: UInt64, after previous: UInt64?) -> UInt64? {
+        lock.withLock { signalWindow.estimatedStart(at: now, after: previous) }
+    }
     private var liveInputWaiters: [UUID: AsyncStream<LiveInputWaitResult>.Continuation] = [:]
     private var renderErrors = 0
     private var deliveryErrors = 0
@@ -806,6 +811,9 @@ final class OpeningVoiceAudio: NSObject, RTCAudioDevice, OpeningAudioController,
         let observation: OpeningAudioRecoveryPolicy.InputObservation = lock.withLock {
             if maxSample > 0 { nonZeroTapCallbacks += 1 }
             if peak > rawMaxPeak { rawMaxPeak = peak }
+            if !state.isStopped, peak >= 0.025 {
+                signalWindow.sample(peak: peak, frames: frameCount, at: DispatchTime.now().uptimeNanoseconds / 1_000_000)
+            }
             return recoveryPolicy.recordInput(frameCount: frameCount, maxSample: maxSample, isStopped: state.isStopped)
         }
         switch observation {

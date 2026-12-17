@@ -103,7 +103,7 @@ extension Computer {
               action.object?.count == 1, await followUnlocked() else { return false }
         if action["button"] == "home" { return true }
         if let app = action["launch"]?.string {
-            return ["com.apple.calculator", "com.apple.mobiletimer"].contains(app) &&
+            return VoiceLaunchApp(rawValue: app) != nil &&
                 !config.sensitive.isGuardedApp(app) && config.resolveInstalledApp(app) == app
         }
         guard action["swipe"] == "up" || action["swipe"] == "down",

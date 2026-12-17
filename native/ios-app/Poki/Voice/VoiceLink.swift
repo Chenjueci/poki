@@ -4,6 +4,7 @@ import WebRTC
 
 /// What VoiceModel talks through: a VoiceLink in the app, a recorded conversation in tests.
 protocol VoiceConnection: AnyObject, Sendable {
+    @MainActor func prepareLocalOffer()
     @MainActor func connect(secret: String, base: URL?, microphone: Bool, direct: Bool) async throws
     @MainActor func connectLive(microphone: Bool, direct: Bool, exchange: (String) async throws -> String) async throws
     @MainActor func startOpeningCapture(session: Int) throws -> OpeningVoiceCapture?
@@ -22,6 +23,7 @@ protocol VoiceConnection: AnyObject, Sendable {
 }
 
 extension VoiceConnection {
+    @MainActor func prepareLocalOffer() {}
     func connectLive(microphone: Bool, direct: Bool, exchange: (String) async throws -> String) async throws { throw VoiceError.noWebRTC }
     func startOpeningCapture(session: Int) throws -> OpeningVoiceCapture? { nil }
     func useOpeningCapture(_ capture: OpeningVoiceCapture?) {}
@@ -76,6 +78,7 @@ final class VoiceLink: NSObject, VoiceConnection, RTCPeerConnectionDelegate, RTC
     private var peer: RTCPeerConnection?
     private var channel: RTCDataChannel?
     @MainActor private var holdsAudioSession = false
+    @MainActor private var pendingOffer: Task<String, Error>?
     @MainActor private var openingCapture: OpeningVoiceCapture?
     @MainActor private var diagnostics: (@MainActor (String) -> Void)?
     /// WebRTC calls the delegate methods on its own threads and the app calls in from the main actor,
@@ -172,8 +175,22 @@ final class VoiceLink: NSObject, VoiceConnection, RTCPeerConnectionDelegate, RTC
         }
     }
 
+    /// Only build the offer locally while the account and thread are being
+    /// prepared. Applying it (which starts ICE) still requires connectLive.
     @MainActor
-    func connectLive(microphone: Bool, direct: Bool, exchange: (String) async throws -> String) async throws {
+    func prepareLocalOffer() {
+        guard openingCapture != nil, pendingOffer == nil, peer == nil, !lock.withLock({ closing }) else { return }
+        pendingOffer = Task { @MainActor [weak self] in
+            try Task.checkCancellation()
+            guard let self else { throw CancellationError() }
+            let description = try await self.createOffer(microphone: true, direct: false)
+            try Task.checkCancellation()
+            return description.sdp
+        }
+    }
+
+    @MainActor
+    private func createOffer(microphone: Bool, direct: Bool) async throws -> RTCSessionDescription {
         let factory: RTCPeerConnectionFactory
         if let openingCapture {
             factory = openingCapture.factory
@@ -212,18 +229,39 @@ final class VoiceLink: NSObject, VoiceConnection, RTCPeerConnectionDelegate, RTC
         channel?.delegate = self
         self.channel = channel
 
-        func runPeerStep(_ start: (@escaping @Sendable (Error?) -> Void) -> Void) async throws {
-            try await withCheckedThrowingContinuation { (done: CheckedContinuation<Void, Error>) in
-                start { error in if let error { done.resume(throwing: error) } else { done.resume() } }
-            }
-        }
         let offer: RTCSessionDescription = try await withCheckedThrowingContinuation { done in
             peer.offer(for: constraints) { sdp, error in
                 if let sdp { done.resume(returning: sdp) } else { done.resume(throwing: error ?? VoiceError.noOffer) }
             }
         }
+        return offer
+    }
+
+    @MainActor
+    func connectLive(microphone: Bool, direct: Bool, exchange: (String) async throws -> String) async throws {
+        let offer: RTCSessionDescription
+        if let pendingOffer {
+            defer { self.pendingOffer = nil }
+            guard microphone, !direct else { throw VoiceError.noOffer }
+            let sdp = try await pendingOffer.value
+            offer = RTCSessionDescription(type: .offer, sdp: sdp)
+        } else {
+            offer = try await createOffer(microphone: microphone, direct: direct)
+        }
+        try Task.checkCancellation()
+        guard let peer, !lock.withLock({ closing }) else { throw CancellationError() }
+        let channel = self.channel
+        func runPeerStep(_ start: (@escaping @Sendable (Error?) -> Void) -> Void) async throws {
+            try await withCheckedThrowingContinuation { (done: CheckedContinuation<Void, Error>) in
+                start { error in if let error { done.resume(throwing: error) } else { done.resume() } }
+            }
+        }
         try await runPeerStep { peer.setLocalDescription(offer, completionHandler: $0) }
+        try Task.checkCancellation()
+        guard self.peer === peer, !lock.withLock({ closing }) else { throw CancellationError() }
         let answer = try await exchange(offer.sdp)
+        try Task.checkCancellation()
+        guard self.peer === peer, !lock.withLock({ closing }) else { throw CancellationError() }
         // The largest event the data channel takes (64 KiB when the answer names none): a screenshot must fit.
         let parsedSize = Self.parseMaxMessageSize(in: answer)
         lock.withLock { negotiatedMaxMessageBytes = parsedSize }
@@ -232,6 +270,7 @@ final class VoiceLink: NSObject, VoiceConnection, RTCPeerConnectionDelegate, RTC
         try await runPeerStep { peer.setRemoteDescription(RTCSessionDescription(type: .answer, sdp: answer), completionHandler: $0) }
         let deadline = Date().addingTimeInterval(12)
         while channel?.readyState != .open {
+            guard self.peer === peer, !lock.withLock({ closing }) else { throw CancellationError() }
             if Date() > deadline || peer.connectionState == .failed { throw VoiceError.noPath(Self.describe(peer.iceConnectionState)) }
             try await Task.sleep(for: .milliseconds(20))
         }
@@ -322,6 +361,8 @@ final class VoiceLink: NSObject, VoiceConnection, RTCPeerConnectionDelegate, RTC
 
     @MainActor
     func close() {
+        pendingOffer?.cancel()
+        pendingOffer = nil
         lock.withLock {
             closing = true
             negotiatedMaxMessageBytes = nil

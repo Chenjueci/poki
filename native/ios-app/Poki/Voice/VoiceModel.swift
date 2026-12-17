@@ -987,6 +987,9 @@ final class VoiceModel {
     private var activeCodexPartialItemID: String?
     private var nextCodexPartialNumber = 0
     private var fastTurn = VoiceFastTurn()
+    private var voiceLatency = VoiceLatency()
+    private var measuredTurn: (turn: Int, timing: VoiceLatency.Turn)?
+    private(set) var firstInputLatency: VoiceLatency.FirstInput?
     private var taskContacts = VoiceTaskContacts()
     private var contactLookup: WeChatLookup? {
         get { taskContacts.current }
@@ -1023,7 +1026,7 @@ final class VoiceModel {
             for operation in livePhoneOperations.values { operation.cancel() }
             trace("interrupted phone work on an explicit stop prefix")
         }
-        guard wantsGlance, !hasPendingOnDeviceApproval, !codexBusy, let id = chatGPTScreenSession else { return }
+        guard wantsGlance, !fastTurn.preparingOldApp, !hasPendingOnDeviceApproval, !codexBusy, let id = chatGPTScreenSession else { return }
         #if os(iOS) && canImport(ScreenCaptureKit)
         if #available(iOS 27, *) { VoiceScreenShare.shared.readAhead(for: id, prepare: prepareGlance) }
         #endif
@@ -1512,12 +1515,18 @@ final class VoiceModel {
                     openingSpeechAuthorized = authorized
                 }
             }
-            // Reuse the Mac tool list if the initial connection needs a retry.
-            let macSnapshot = await macForward.discoverSession(storage: storage)
+            let preparationStart = time.moment()
+            let prepareOffer = subscription && openingCapture != nil && openingLink != nil
+            if prepareOffer { openingLink?.prepareLocalOffer() }
+            // The subscription registers VoiceDirect.codexTools, which only
+            // exposes phone tools. Never block this call on a paired Mac.
+            let macSnapshot: MacForwardSessionSnapshot = subscription
+                ? .unpaired : await macForward.discoverSession(storage: storage)
             guard isStillActive() else { return nil }
             var token = try await configuration(macSnapshot: macSnapshot)
             // Ended (End, or the button again) while the key was exchanged.
             guard isStillActive() else { return nil }
+            let configurationEnd = time.moment()
             recordEntrySelected(route: entryRoute, token: token, directAccount: (!subscription && key != nil) ? account : nil, subscription: subscription)
             transcript = ("voice-\(UUID().uuidString.prefix(8).lowercased())", Date(), lines.count)
             if microphone { holdingMicrophone = true }
@@ -1551,6 +1560,15 @@ final class VoiceModel {
             }
             guard liveCloseTimeout == nil, let link, isStillActive() else { return nil }
             connectionOpen = true
+            if subscription {
+                let connected = time.moment()
+                emitTiming("voice_connected", at: connected, turn: 0, fields: [
+                    ("offer_overlap_requested", prepareOffer ? "1" : "0"),
+                    ("configuration_ms", String(VoiceTurnTiming.elapsedMS(from: preparationStart, to: configurationEnd))),
+                    ("connect_ms", String(VoiceTurnTiming.elapsedMS(from: configurationEnd, to: connected))),
+                    ("attempt", String(connectionAttempt ?? 0))
+                ])
+            }
             if var timing = openingTiming {
                 timing.connectedMS = max(0, Int(time.now().timeIntervalSince(timing.started) * 1000))
                 openingTiming = timing
@@ -1900,6 +1918,9 @@ final class VoiceModel {
         cancelNavigation()
         clearVoiceGlance()
         fastTurn = VoiceFastTurn()
+        voiceLatency = VoiceLatency()
+        measuredTurn = nil
+        firstInputLatency = nil
         contactLookup?.invalidateAfterSwitch()
         if usesCodexLive {
             for operation in livePhoneOperations.values { operation.cancel() }
@@ -2566,6 +2587,7 @@ final class VoiceModel {
                     itemID = (params["itemId"] as? String) ?? "codex-partial-\(number)-\(nextCodexPartialNumber)"
                     activeCodexPartialItemID = itemID
                 }
+                voiceLatency.notePartial(item: params["itemId"] as? String, at: time.uptimeMS())
                 let replacing = params["replace"] as? Bool == true
                 receiveVoicePrefix(delta, item: itemID, replacing: replacing, confidence: params["confidence"] as? Double)
                 goalTracker.ingestPartialUtterance(text: delta, itemID: itemID, source: defaultUtteranceSource, replace: replacing)
@@ -2577,6 +2599,12 @@ final class VoiceModel {
                 let moment = time.moment()
                 lastActivity = moment.date
                 keepOpen()
+                let finalMS = moment.uptimeMS ?? time.uptimeMS()
+                var onset: UInt64?
+                if case .webrtc(let capture) = openingCapture {
+                    onset = capture.audio.estimatedSignalStart(at: finalMS, after: voiceLatency.previousFinal)
+                }
+                let latency = voiceLatency.finish(item: params["itemId"] as? String, at: finalMS, signal: onset)
                 let finishedItemID = activeCodexPartialItemID
                 activeCodexPartialItemID = nil
                 let phaseAfterHearing: VoicePhase = codexWorkPending || awaitingAnswer ? .thinking : .listening
@@ -2657,7 +2685,11 @@ final class VoiceModel {
                     codexTurnDisposition = .normal
                     codexTurnCancelled = false
                     if phase == .speaking { markInterrupted() }
-                    beginTurn(at: moment)
+                    let start = moment.date.addingTimeInterval(-Double(finalMS - latency.origin) / 1000)
+                    beginTurn(at: TurnMoment(date: start, uptimeMS: latency.origin))
+                    firstInputLatency = nil
+                    measuredTurn = (clock.turn, latency)
+                    emitTiming("transcript_final", at: moment, turn: clock.turn, fields: latency.transcriptFields)
                     recordHeard(at: moment, transcript: text)
                     recordCompleteUtterance(text, itemID: (params["itemId"] as? String) ?? finishedItemID,
                                             delegationID: nil, source: defaultUtteranceSource, on: nil)
@@ -3174,7 +3206,11 @@ final class VoiceModel {
         guard clock.heard == nil else { return }
         clock.record(.heard, at: moment)
         var fields: [(String, String)] = []
-        if let sinceSaid = clock.ms(.heard) { fields.append(("since_said_ms", "\(sinceSaid)")) }
+        if measuredTurn?.turn == clock.turn, measuredTurn?.timing.originKind == "final_only" {
+            fields.append(("origin", "final_only"))
+        } else if let sinceSaid = clock.ms(.heard) {
+            fields.append(("since_said_ms", "\(sinceSaid)"))
+        }
         emitTiming("turn_heard", at: moment, turn: clock.turn, fields: fields)
     }
 
@@ -3720,9 +3756,13 @@ final class VoiceModel {
             glance = VoiceScreenShare.shared.activeGlance(for: call)
         }
         #endif
-        var result = await VoiceGlance.$current.withValue(glance) {
-            await VoiceGlance.$navigation.withValue(navigation != nil) {
-                await runPhoneToolResult(name, arguments: arguments, cancellation: operation)
+        let latency = measuredTurn.flatMap { $0.turn == turnForCall ? $0.timing : nil }
+        let inputTrace = latency == nil ? nil : VoiceInputTrace()
+        var result = await VoiceInputTrace.$current.withValue(inputTrace) {
+            await VoiceGlance.$current.withValue(glance) {
+                await VoiceGlance.$navigation.withValue(navigation != nil) {
+                    await runPhoneToolResult(name, arguments: arguments, cancellation: operation)
+                }
             }
         }
         glance?.revoke()
@@ -3748,6 +3788,19 @@ final class VoiceModel {
                 hostDurationMS: VoiceTurnTiming.elapsedMS(from: startMoment, to: endMoment),
                 target: snapshot.target, hasPriorEffective: snapshot.hadPriorEffective
             )
+            if let latency, let inputTrace, let dispatch = startMoment.uptimeMS, let end = endMoment.uptimeMS {
+                let runner = inputTrace.snapshot
+                if clock.turn == turnForCall, measuredTurn?.turn == turnForCall, firstInputLatency == nil {
+                    firstInputLatency = VoiceLatency.FirstInput(turn: latency, local: navigation != nil,
+                                                               dispatch: dispatch, input: runner.attemptedMS, end: end)
+                }
+                let fields = latency.inputFields(local: navigation != nil, dispatch: dispatch, end: end,
+                                                 runner: runner, failed: result.failed, confirmed: timing.confirmed)
+                if !fields.isEmpty {
+                    emitTiming("phone_step", at: endMoment, turn: turnForCall,
+                               fields: [("step", String(actionIndex))] + fields)
+                }
+            }
             recordActionEnd(call: codexCall, state: state, timing: timing)
             recordResultDelivered(call: codexCall, at: endMoment)
         }

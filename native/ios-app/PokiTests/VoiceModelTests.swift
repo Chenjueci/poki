@@ -1190,6 +1190,22 @@ final class VoiceModelTests: XCTestCase {
         }
     }
 
+    func testChatGPTPreparesOnlyTheLocalOfferUntilAccountPreparationCompletes() async throws {
+        try await withChatGPTSelected { storage in
+            let codex = FakeSubscriptionVoice()
+            let h = Harness(openingAudio: OpeningAudioProbe(), codex: codex, storage: storage)
+            defer { h.voice.stop() }
+            codex.onPrepare = { [weak h, weak codex] in
+                XCTAssertEqual(h?.links.last?.preparedLocalOffer, true)
+                XCTAssertEqual(h?.links.last?.transportOpened, false)
+                XCTAssertEqual(codex?.startCount, 0)
+            }
+            await h.voice.start(captureOpening: true)
+            XCTAssertEqual(codex.startCount, 1)
+            XCTAssertEqual(h.links.last?.transportOpened, true)
+        }
+    }
+
     func testSubscriptionVoiceStartupIncludesRealtimeInstructionsAndPhoneTools() async throws {
         var called: [(name: String, arguments: String)] = []
         try await withMigratedLegacyCodexBridge(tag: 1, phoneTool: { name, arguments in
