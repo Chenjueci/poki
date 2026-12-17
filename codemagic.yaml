@@ -21,20 +21,82 @@ workflows:
       - name: Check Xcode, Metal Toolchain and iOS SDK
         script: |
           set -euo pipefail
+          # Codemagic's environment.xcode picks an Xcode, but xcode-select and
+          # DEVELOPER_DIR do not necessarily point at the same .app. That is how
+          # -downloadComponent can install the Metal Toolchain for one Xcode
+          # while xcrun metal still reports it missing for another (observed:
+          # Xcode 27.2/27B52, component 27B47 downloaded, metal still missing).
+          # Pin DEVELOPER_DIR to the detected Xcode 27.2 and use it everywhere.
+          echo "== diagnostics =="
+          echo "DEVELOPER_DIR=${DEVELOPER_DIR:-<unset>}"
+          xcode-select -p || true
+          ls /Applications | grep -i '^Xcode' || true
+          xcodebuild -version || true
+          # Detect the Xcode 27.2 app (Codemagic naming varies by image).
+          XCODE_APP=""
+          for app in /Applications/Xcode-27.2.app /Applications/Xcode_27.2.app \
+                     /Applications/Xcode.app /Applications/Xcode*.app; do
+            [ -d "$app/Contents/Developer" ] || continue
+            ver="$(DEVELOPER_DIR="$app/Contents/Developer" xcodebuild -version 2>/dev/null | head -1 || true)"
+            echo "candidate $app -> $ver"
+            case "$ver" in
+              "Xcode 27.2"*) XCODE_APP="$app"; break ;;
+            esac
+            [ -z "$XCODE_APP" ] && XCODE_APP="$app"
+          done
+          if [ -z "$XCODE_APP" ]; then
+            echo "No Xcode.app found under /Applications"; exit 1
+          fi
+          export DEVELOPER_DIR="$XCODE_APP/Contents/Developer"
+          # Persist for later steps (each Codemagic step is a fresh shell;
+          # CM_ENV is loaded into every following step's environment).
+          echo "DEVELOPER_DIR=$DEVELOPER_DIR" >> "$CM_ENV"
+          echo "Using DEVELOPER_DIR=$DEVELOPER_DIR"
           xcodebuild -version
           has_metal() {
             local said
             said="$(xcrun metal --version 2>&1 || true)"
+            echo "xcrun metal (DEVELOPER_DIR=$DEVELOPER_DIR): $said"
             case "$said" in
               *"missing Metal Toolchain"*|*"unable to find utility"*) return 1 ;;
             esac
             return 0
           }
+          dump_toolchains() {
+            echo "== installed toolchains =="
+            ls -la "$HOME/Library/Developer/Toolchains" 2>/dev/null || echo "(none in ~/Library/Developer/Toolchains)"
+            ls -la /Library/Developer/Toolchains 2>/dev/null || echo "(none in /Library/Developer/Toolchains)"
+            ls "$DEVELOPER_DIR/Toolchains" 2>/dev/null || true
+            xcrun --find metal || true
+          }
           if ! has_metal; then
-            echo "No Metal Toolchain: downloading it"
-            xcodebuild -downloadComponent MetalToolchain
-            has_metal || { echo "Metal Toolchain still missing"; exit 1; }
+            echo "No Metal Toolchain for $XCODE_APP: downloading it"
+            DEVELOPER_DIR="$DEVELOPER_DIR" xcodebuild -downloadComponent MetalToolchain || true
+            dump_toolchains
           fi
+          if ! has_metal; then
+            # Component may have landed under a different Xcode: try each one,
+            # and adopt whichever Xcode ends up with a working metal.
+            for app in /Applications/Xcode*.app; do
+              [ -d "$app/Contents/Developer" ] || continue
+              [ "$app" = "$XCODE_APP" ] && continue
+              echo "Trying $app"
+              DEVELOPER_DIR="$app/Contents/Developer" xcodebuild -downloadComponent MetalToolchain || true
+              said="$(DEVELOPER_DIR="$app/Contents/Developer" xcrun metal --version 2>&1 || true)"
+              echo "xcrun metal under $app: $said"
+              case "$said" in *"missing Metal Toolchain"*|*"unable to find utility"*) said="" ;; esac
+              if [ -n "$said" ]; then
+                echo "Metal works under $app; switching DEVELOPER_DIR to it"
+                XCODE_APP="$app"
+                export DEVELOPER_DIR="$app/Contents/Developer"
+                echo "DEVELOPER_DIR=$DEVELOPER_DIR" >> "$CM_ENV"
+                xcodebuild -version
+                break
+              fi
+            done
+            dump_toolchains
+          fi
+          has_metal || { echo "Metal Toolchain still missing after all attempts (see diagnostics above)"; exit 1; }
           SDK="$(xcrun --sdk iphoneos --show-sdk-version)"
           echo "iOS SDK $SDK"
           # Same gates as build-ipa: below 27.1 the app is letterboxed on iPhone Duo.
